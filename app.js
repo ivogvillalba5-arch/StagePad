@@ -3,7 +3,7 @@
 /* ================= MOTOR: el mismo sonido de StagePad ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
-const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",1],["Suave",4],["Muy suave",8]];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.7],["Suave",2],["Muy suave",4.5]];
 const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
 const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct"];
 const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
@@ -54,7 +54,7 @@ function init(){
 function mix(){
   if(!ctx)return;const t=ctx.currentTime;
   metBus.gain.setTargetAtTime(S.metOn?S.vm/100*.8:0,t,.008);padBus.gain.setTargetAtTime(S.vp/100,t,.03);
-  wet.gain.setTargetAtTime(S.sp/100*1.1,t,.05);dry.gain.setTargetAtTime(1-S.sp/100*.45,t,.05);
+  wet.gain.setTargetAtTime(S.sp/100*1.1,t,.2);dry.gain.setTargetAtTime(1-S.sp/100*.45,t,.2);
   metPan.pan.setTargetAtTime(S.split?-1:0,t,.02);padPan.pan.setTargetAtTime(S.split?1:0,t,.02);
 }
 function dropGen(){if(gen){gen.gain.value=0;const o=gen;gen=null;setTimeout(()=>o.disconnect(),60)}}
@@ -109,24 +109,25 @@ const TX=[
  {p:[["sine",.5,.85,0,0,0],["soft",.5,.3,4,0,.3],["tri",1,.5,-4,-.5,.2],["tri",1,.5,4,.5,.2]],lp:.4,sat:1,v:1},
  {p:[["sine",1,.45,-3,-.5,.3],["sine",1,.45,3,.5,.3],["tri",2,.14,0,0,.8]],lp:1.6,air:.55,v:1.15}];
 const cutHz=tx=>(180+Math.pow(S.cut/100,2)*9000)*tx.lp;
-const UP=Float32Array.from({length:65},(_,i)=>Math.sin(i/64*Math.PI/2)),DN=Float32Array.from({length:65},(_,i)=>i===64?0:Math.cos(i/64*Math.PI/2));
+/* fundido: los dos acordes suenan juntos y el volumen total no baja en el medio */
+const UP=Float32Array.from({length:65},(_,i)=>Math.pow(Math.sin(i/64*Math.PI/2),.8)),DN=Float32Array.from({length:65},(_,i)=>i===64?0:Math.pow(Math.cos(i/64*Math.PI/2),.8));
 const xfs=()=>XF[S.xf][1];
 const CH=[m=>[[0,1],[7,.7],[12,.6],[m?15:16,.45]],()=>[[0,1],[7,.75],[12,.6],[19,.35]],()=>[[0,1],[7,.7],[12,.55],[14,.38],[19,.25]]];
 const SAT=Float32Array.from({length:513},(_,i)=>Math.tanh((i/256-1)*2.2)/Math.tanh(2.2)*.47);
-function makeVoice(){
-  const tx=TX[S.tex],t=ctx.currentTime,oscs=[],node=(k,p={})=>{const n=ctx["create"+k]();for(const q in p)n[q] instanceof AudioParam?n[q].value=p[q]:n[q]=p[q];return n};
+function makeVoice(t,sec,fresh){
+  const tx=TX[S.tex],oscs=[],node=(k,p={})=>{const n=ctx["create"+k]();for(const q in p)n[q] instanceof AudioParam?n[q].value=p[q]:n[q]=p[q];return n};
   const gain=v=>node("Gain",{gain:v}),osc=(w,f)=>{const o=ctx.createOscillator();w==="lfo"||w==="sine"?0:o.setPeriodicWave(wave(w,f));o.frequency.value=f;o.start(t);oscs.push(o);return o};
-  const a=gain(0),out=gain(1),lp=node("BiquadFilter",{type:"lowpass",frequency:cutHz(tx),Q:.5}),hp=node("BiquadFilter",{type:"highpass",frequency:34,Q:.6});
-  a.gain.setValueCurveAtTime(UP,t,Math.max(1,xfs()));lp.connect(hp);hp.connect(a);a.connect(out);out.connect(padIn);
-  /* al entrar, el sonido se abre de a poco; después el movimiento lo mueve lento */
-  lp.detune.setValueAtTime(-900,t);lp.detune.linearRampToValueAtTime(0,t+3.5);
+  const a=gain(0),out=gain(1),end=gain(1),lp=node("BiquadFilter",{type:"lowpass",frequency:cutHz(tx),Q:.5}),hp=node("BiquadFilter",{type:"highpass",frequency:34,Q:.6});
+  a.gain.setValueCurveAtTime(UP,t,sec);lp.connect(hp);hp.connect(a);a.connect(out);out.connect(end);end.connect(padIn);
+  /* solo al tocar Play el sonido se abre de a poco; en un cambio ya entra abierto, para fundirse con el anterior */
+  if(fresh){lp.detune.setValueAtTime(-700,t);lp.detune.linearRampToValueAtTime(0,t+1.8)}
   const mv=gain(S.mv*14);osc("lfo",.09).connect(mv);mv.connect(lp.detune);
   let into=lp;
   if(tx.sat){const w=node("WaveShaper",{curve:SAT,oversample:"2x"});w.connect(into);into=w}
   for(const [f,g] of tx.body||[]){const b=node("BiquadFilter",{type:"peaking",frequency:f,Q:1.1,gain:g});b.connect(into);into=b}
   if(tx.turn){const g=gain(1),d=gain(.08),p=node("StereoPanner"),e=gain(.3),l=osc("lfo",tx.turn),m=osc("lfo",tx.turn*.93);l.connect(d);d.connect(g.gain);m.connect(e);e.connect(p.pan);g.connect(p);p.connect(into);into=g}
   /* tres respiraciones lentas y tres afinaciones que derivan, repartidas entre las capas */
-  const breath=[.061,.093,.137].map(f=>osc("lfo",f)),drift=[.11,.17,.23].map(f=>{const g=gain(2.5);osc("lfo",f).connect(g);return g}),vib=tx.vib?[4.7,5.3,5.05].map(f=>{const g=gain(0);g.gain.setTargetAtTime(tx.vib,t+.6,.8);osc("lfo",f).connect(g);return g}):null;
+  const breath=[.061,.093,.137].map(f=>osc("lfo",f)),drift=[.11,.17,.23].map(f=>{const g=gain(2.5);osc("lfo",f).connect(g);return g}),vib=tx.vib?[4.7,5.3,5.05].map(f=>{const g=gain(0);g.gain.setTargetAtTime(tx.vib,t+.2,.5);osc("lfo",f).connect(g);return g}):null;
   const base=36+S.key+12*S.oct;let q=0;
   CH[S.chord](S.minor).forEach(([semi,ng],i)=>{
     let dest=into;if(i>2){dest=node("BiquadFilter",{type:"lowpass",frequency:1500*(1+S.oct)});dest.connect(into)}
@@ -140,18 +141,22 @@ function makeVoice(){
     }
     if(tx.air&&i<3)[-.6,.6].forEach((pn,k)=>{const n=ctx.createBufferSource(),b=node("BiquadFilter",{type:"bandpass",frequency:f*(k?4:2),Q:14}),g=gain(tx.air*ng*tx.v*.8),p=node("StereoPanner",{pan:pn}),h=gain(tx.air*ng*tx.v*.3);n.buffer=airBuf;n.loop=true;breath[(i+k)%3].connect(h);h.connect(g.gain);n.connect(b);b.connect(g);g.connect(p);p.connect(into);n.start(t,i+k*.7);oscs.push(n)});
   });
-  return{out,lp,oscs,tx,mv};
+  return{out,end,lp,oscs,tx,mv};
 }
-function stopVoice(v,sec){
-  const t=ctx.currentTime;v.out.gain.setValueCurveAtTime(DN,t,sec);
-  v.oscs.forEach(o=>o.stop(t+sec+.1));setTimeout(()=>v.out.disconnect(),(sec+.4)*1000);
+let fading=[];
+function stopVoice(v,t,sec){
+  v.out.gain.setValueCurveAtTime(DN,t,sec);v.oscs.forEach(o=>o.stop(t+sec+.1));fading.push(v);
+  setTimeout(()=>{v.end.disconnect();fading=fading.filter(x=>x!==v)},(sec+.5)*1000);
+  /* si tocan muchos cambios seguidos, los más viejos se retiran antes para no exigir de más al celular */
+  fading.slice(0,-2).forEach(x=>{if(x.leaving)return;x.leaving=true;x.end.gain.setTargetAtTime(0,t,.09);x.oscs.forEach(o=>o.stop(t+.6))});
 }
 function padSync(){
   if(!ctx)return;
-  const k=[S.key,S.chord?0:S.minor,S.tex,S.chord,S.oct].join();
-  if(!(S.playing&&S.padOn)){if(voice){stopVoice(voice,2.5);voice=null;vkey=""}return}
-  if(voice&&vkey===k)return;
-  if(voice)stopVoice(voice,xfs());voice=makeVoice();vkey=k;
+  const k=[S.key,S.chord?0:S.minor,S.tex,S.chord,S.oct].join(),t=ctx.currentTime+.08,old=voice;
+  if(!(S.playing&&S.padOn)){if(old){voice=null;vkey="";stopVoice(old,t,1.8)}return}
+  if(old&&vkey===k)return;
+  /* primero se arma el nuevo y recién después empieza a irse el anterior, los dos desde el mismo instante */
+  const sec=old?xfs():1.2;voice=makeVoice(t,sec,!old);vkey=k;if(old)stopVoice(old,t,sec);
 }
 
 /* Si el metrónomo todavía no sonó en este tema, entra desde el primer pulso; si solo estaba apagado, sigue en su lugar */
@@ -265,7 +270,7 @@ function Deck(){
       ${isComp()&&html`<${Seg} label="Cómo contar" items=${["De a 3 corcheas","Cada corchea"]} at=${S.comp==="dot"?0:1} on=${i=>beat({comp:i?"eighth":"dot"})}/>`}
       <div><${Label}>Golpes por pulso<//><${Seg} label="Golpes por pulso" items=${SUBS} at=${S.sub} on=${i=>beat({sub:i})}/></div><//>
     <${Panel} id="efectos" title="Efectos del pad" area="wide:[grid-area:f] wide:border-l">
-      <div><${Fader} label="Brillo" value=${S.cut} on=${v=>{S.cut=v;voice?.lp.frequency.setTargetAtTime(cutHz(voice.tx),ctx.currentTime,.05);ui()}}/><${Fader} label="Movimiento" value=${S.mv} on=${v=>{S.mv=v;voice?.mv.gain.setTargetAtTime(v*14,ctx.currentTime,.1);ui()}}/><${Fader} label="Eco de sala" value=${S.sp} on=${v=>level({sp:v})}/></div>
+      <div><${Fader} label="Brillo" value=${S.cut} on=${v=>{S.cut=v;voice?.lp.frequency.setTargetAtTime(cutHz(voice.tx),ctx.currentTime,.15);ui()}}/><${Fader} label="Movimiento" value=${S.mv} on=${v=>{S.mv=v;voice?.mv.gain.setTargetAtTime(v*14,ctx.currentTime,.1);ui()}}/><${Fader} label="Eco de sala" value=${S.sp} on=${v=>level({sp:v})}/></div>
       <div><${Label}>Al pasar de un tono a otro<//><${Seg} label="Transición" items=${XF.map(x=>x[0])} at=${S.xf} on=${i=>{S.xf=i;ui()}}/></div><//>
   </div><//>`;
 }
