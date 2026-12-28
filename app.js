@@ -3,7 +3,7 @@
 /* ================= MOTOR: el mismo sonido de StagePad ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
-const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.7],["Suave",2],["Muy suave",4.5]];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
 const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
 const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct"];
 const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
@@ -78,7 +78,7 @@ function stop(){S.playing=false;clearInterval(timer);dropGen();queue=[];padSync(
 const toggle=()=>S.playing?stop():play();
 
 /* ---------- pad: cada acorde entra y sale con su propia curva ---------- */
-/* Cada acorde se calcula una sola vez, fuera de la pantalla, como un bucle sin costura de casi 11 segundos.
+/* Cada acorde se calcula una sola vez, fuera de la pantalla, como un bucle sin costura de 5,5 segundos.
    Se arma el espectro (qué frecuencias suenan y cuánto se ensancha cada una, como en un grupo de músicos) y una FFT lo pasa a sonido.
    Mientras suena, el celular solo reproduce: no hay osciladores ni reverb en vivo. */
 function padKit(){
@@ -97,7 +97,7 @@ function padKit(){
    {p:[["vox",1,.8],["vox",2,.13]],bw:24,core:.35,lp:2.4,air:.03},
    {p:[["sine",.5,.6],["soft",.5,.42],["tri",1,.55]],bw:5,core:.92,lp:.45},
    {p:[["sine",1,.55],["tri",2,.16]],bw:16,core:.45,lp:1.6,air:.3}];
-  const N=1<<18,RATE=24000;
+  const N=1<<17,RATE=24000;
   function fft(re,im){
     for(let i=1,j=0;i<N;i++){let b=N>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
     const C=new Float64Array(N/2),Z=new Float64Array(N/2);for(let i=0;i<N/2;i++){C[i]=Math.cos(2*Math.PI*i/N);Z[i]=Math.sin(2*Math.PI*i/N)}
@@ -113,7 +113,7 @@ function padKit(){
         HW[w](f*m).forEach((v,n)=>{const F=f*m*(n+1);if(!v||F>10500)return;
           let a=v*g*ng;for(const [c,q] of tx.body||[])a*=1+q*Math.exp(-Math.pow(Math.log2(F/c)*1.6,2));if(i>2)a/=Math.sqrt(1+Math.pow(F/2200,4));
           if(far)a*=Math.exp(-F/3200);
-          const bw=F*(Math.pow(2,tx.bw*(far?2.2:1)/1200)-1)+(far?.35:0),core=far?0:tx.core;
+          const bw=F*(Math.pow(2,tx.bw*(far?2.2:1)/1200)-1)+(far?.35:0),core=far?(F<200?.88:0):F<200?Math.max(.88,tx.core):tx.core; /* graves firmes, sin vaivén */
           spread(F,a*a*(1-core),bw);if(core){const k=Math.round(F*H);if(k<N/2)K[k]+=a*Math.sqrt(core)}})}
       if(tx.air&&i<3)for(const m of[2,4])spread(f*m,Math.pow(tx.air*ng*(far?.7:1),2),f*m/16);
     });
@@ -132,18 +132,25 @@ const {HW,TX,N:PN,RATE}=padKit();
 /* se prepara de a uno; primero lo que hace falta ya, después los temas de al lado */
 const ready=new Map(),need=[];let busy=null,worker=null;
 try{worker=new Worker(URL.createObjectURL(new Blob([`const K=(${padKit})();onmessage=e=>{const {k,a}=e.data,d=K.render(...a,false),w=K.render(...a,true),o=[...d,...w];postMessage({k,o},o.map(x=>x.buffer))}`],{type:"text/javascript"})));worker.onmessage=e=>done(e.data.k,e.data.o);worker.onerror=()=>{worker=null;const b=busy;busy=null;if(b)need.unshift(b);pump()}}catch(e){worker=null}
-const chordKey=s=>[s.key,s.chord?0:+s.minor,s.tex,s.chord,s.oct].join();
+/* Un mismo bucle sirve para varios tonos: se reproduce apenas más rápido o más lento.
+   Por eso alcanza con tres por sonido (Re, Fa# y Sib), y cambiar de tono es inmediato. */
+const combo=s=>[s.chord?0:+s.minor,s.tex,s.chord,s.oct].join(),anchor=k=>k<4?2:k<8?6:10,chordKey=s=>s.key+","+combo(s);
+function find(s){let b=null;for(const a of[2,6,10]){const k=combo(s)+"|"+a,d=s.key-a;if(ready.has(k)&&Math.abs(d)<8&&(!b||Math.abs(d)<Math.abs(b.d)))b={k,d}}
+  if(b){const v=ready.get(b.k);ready.delete(b.k);ready.set(b.k,v);b.v=v}return b}
 function done(k,o){const mk=(l,r)=>{const b=new AudioBuffer({length:PN,numberOfChannels:2,sampleRate:RATE});b.copyToChannel(l,0);b.copyToChannel(r,1);return b};
   ready.set(k,[mk(o[0],o[1]),mk(o[2],o[3])]);busy=null;
-  for(const x of ready.keys()){if(ready.size<=9)break;if(x!==vkey&&x!==chordKey(S))ready.delete(x)}
+  for(const x of ready.keys()){if(ready.size<=20)break;ready.delete(x)}
   padSync();pump()}
 function pump(){
   if(busy||!need.length)return;const j=need.shift();if(ready.has(j.k))return pump();busy=j;
   if(worker)worker.postMessage(j);else setTimeout(()=>{const K=padKit();done(j.k,[...K.render(...j.a,false),...K.render(...j.a,true)])},0);
 }
+/* orden: lo que suena, los temas de al lado y después todo lo que se puede tocar desde acá */
 function prepare(){
   need.length=0;
-  for(const s of[S,songs[S.cur+1],songs[S.cur-1]]){if(!s)continue;const k=chordKey(s);if(ready.has(k)){const v=ready.get(k);ready.delete(k);ready.set(k,v)}else if(busy?.k!==k)need.push({k,a:[s.tex,36+s.key+12*s.oct,CH[s.chord](s.minor)]})}
+  const ask=(s,near)=>{if(!s)return;const a=anchor(s.key),k=combo(s)+"|"+a;if(near?ready.has(k):find(s))return;if(busy?.k===k||need.some(x=>x.k===k))return;need.push({k,a:[s.tex,36+a+12*s.oct,CH[s.chord](s.minor)]})};
+  if(!find(S))ask(S);ask(songs[S.cur+1],true);ask(songs[S.cur-1],true);
+  TEXN.forEach((_,i)=>ask({...S,tex:i}));ask({...S,minor:!S.minor});for(const i of[0,1,2]){ask({...S,chord:i});ask({...S,oct:i})}
   pump();
 }
 const blend=()=>[Math.cos(S.sp/100*1.25),Math.sin(S.sp/100*1.25)];
@@ -152,13 +159,13 @@ const cutHz=tx=>(180+Math.pow(S.cut/100,2)*9000)*tx.lp;
 const UP=Float32Array.from({length:65},(_,i)=>Math.pow(Math.sin(i/64*Math.PI/2),.8)),DN=Float32Array.from({length:65},(_,i)=>i===64?0:Math.pow(Math.cos(i/64*Math.PI/2),.8));
 const xfs=()=>XF[S.xf][1];
 const CH=[m=>[[0,1],[7,.7],[12,.6],[m?15:16,.45]],()=>[[0,1],[7,.75],[12,.6],[19,.35]],()=>[[0,1],[7,.7],[12,.55],[14,.38],[19,.25]]];
-function makeVoice(t,sec,fresh,[near,far]){
+function makeVoice(t,sec,fresh,{v:[near,far],d:shift}){
   const tx=TX[S.tex],srcs=[],gain=v=>{const g=ctx.createGain();g.gain.value=v;return g},[d,w]=blend();
   const dry=gain(d),wet=gain(w),a=gain(0),out=gain(1),end=gain(1),lp=ctx.createBiquadFilter(),mv=gain(S.mv*14),l=ctx.createOscillator();
   lp.type="lowpass";lp.frequency.value=cutHz(tx);lp.Q.value=.5;l.frequency.value=.09;l.connect(mv);mv.connect(lp.detune);l.start(t);srcs.push(l);
-  for(const [b,g] of[[near,dry],[far,wet]]){const n=ctx.createBufferSource();n.buffer=b;n.loop=true;n.connect(g);g.connect(lp);n.start(t,Math.random()*b.duration);srcs.push(n)}
+  for(const [b,g] of[[near,dry],[far,wet]]){const n=ctx.createBufferSource();n.buffer=b;n.loop=true;n.playbackRate.value=Math.pow(2,shift/12);n.connect(g);g.connect(lp);n.start(t,Math.random()*b.duration);srcs.push(n)}
   a.gain.setValueCurveAtTime(UP,t,sec);lp.connect(a);a.connect(out);out.connect(end);end.connect(padIn);
-  if(fresh){lp.detune.setValueAtTime(-700,t);lp.detune.linearRampToValueAtTime(0,t+1.8)}
+  if(fresh){lp.detune.setValueAtTime(-700,t);lp.detune.linearRampToValueAtTime(0,t+.9)}
   return{out,end,lp,dry,wet,mv,tx,oscs:srcs};
 }
 let fading=[];
@@ -170,12 +177,12 @@ function stopVoice(v,t,sec){
 }
 function padSync(){
   if(!ctx)return;
-  const k=chordKey(S),t=ctx.currentTime+.05,old=voice;
-  if(!(S.playing&&S.padOn)){if(old){voice=null;vkey="";stopVoice(old,t,1.8)}return}
+  const k=chordKey(S),t=ctx.currentTime+.03,old=voice;
+  if(!(S.playing&&S.padOn)){if(old){voice=null;vkey="";stopVoice(old,t,1)}return}
   if(old&&vkey===k)return;
-  const b=ready.get(k);if(!b)return prepare(); /* sigue sonando el anterior hasta que el nuevo esté listo */
+  const b=find(S);if(!b)return prepare(); /* sigue sonando el anterior hasta que el nuevo esté listo */
   /* primero se arma el nuevo y recién después empieza a irse el anterior, los dos desde el mismo instante */
-  const sec=old?xfs():1.2;voice=makeVoice(t,sec,!old,b);vkey=k;if(old)stopVoice(old,t,sec);
+  const sec=old?xfs():.6;voice=makeVoice(t,sec,!old,b);vkey=k;if(old)stopVoice(old,t,sec);
 }
 
 /* Si el metrónomo todavía no sonó en este tema, entra desde el primer pulso; si solo estaba apagado, sigue en su lugar */
