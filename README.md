@@ -16,6 +16,7 @@ En el celular, las opciones se recorren deslizando al costado.
 
 - Ocho sonidos de pad, tres tipos de acorde y tres alturas, que se guardan en cada tema.
 - Arpegio digital a tiempo con el tema: tres sonidos, cuatro dibujos y tres figuras.
+- Arpegios propios: se dibujan con el dedo en una grilla de 2 a 16 pasos, siguen el tono y viajan con la lista al compartirla.
 - Brillo, movimiento, eco de sala y velocidad de cambio entre tonos.
 - Notas en los dos sistemas: Do (C), Re (D), Mi (E).
 - Compartir la lista con un enlace o guardarla como archivo.
