@@ -200,7 +200,7 @@ let bump=()=>{},cells=[],lit=null,toT;
 function ui(){saveCfg();prepare();bump()}
 function paint(i){lit?.classList.remove("lit");lit=i<0||!S.metOn?null:cells[i];lit?.classList.add("lit")}
 const show=p=>{Object.assign(U,p);bump()};
-function toast(t,label,f){clearTimeout(toT);show({toast:{t,label,f}});toT=setTimeout(()=>show({toast:null}),f?7000:2800)}
+function toast(t,label,f){clearTimeout(toT);show({toast:{t,label,f,id:performance.now()}});toT=setTimeout(()=>show({toast:null}),f?5000:2500)}
 
 /* ---------- acciones ---------- */
 const beat=p=>{Object.assign(S,p);if(S.playing)restart();ui()},pad=p=>{Object.assign(S,p);padSync();ui()},level=p=>{Object.assign(S,p);mix();ui()};
@@ -210,7 +210,7 @@ let taps=[];const tap=()=>{const n=performance.now();if(n-taps.at(-1)>2000)taps=
 const keepOld=()=>{const o=songs.map(s=>({...s})),c=S.cur;return()=>{songs=o;S.cur=c;saveSongs();ui()}};
 function load(i){
   const s=songs[i];if(!s)return;
-  if(i!==S.cur&&isDirty()){const j=S.cur,n=songs[j].name,f=fields(S);toast(`No se guardaron los cambios de "${n}".`,"Guardarlos",()=>{if(songs[j]?.name===n){Object.assign(songs[j],f);saveSongs();ui()}})}
+  if(i!==S.cur&&isDirty()){const j=S.cur,n=songs[j].name,f=fields(S);toast(`"${n}" quedó sin guardar.`,"Guardar",()=>{if(songs[j]?.name===n){Object.assign(songs[j],f);saveSongs();ui()}})}
   S.cur=i;Object.assign(S,fields(s));if(S.playing)restart();padSync();ui();
 }
 const step=d=>load(S.cur<0?0:S.cur+d);
@@ -343,6 +343,18 @@ function Recv(){
 function onMidi(e){const [st,a,b]=e.data,c=st&0xf0,id=c===0x90&&b>0?a-60:c===0xB0&&b>0?a-20:-1;if(id===0)step(-1);else if(id===1)step(1);else if(id===2)toggle()}
 async function midi(){try{const a=await navigator.requestMIDIAccess(),hook=()=>{let n=0;a.inputs.forEach(i=>{i.onmidimessage=onMidi;n++});show({midi:n?`Pedal conectado (${n})`:"Listo. Enchufá el pedal"})};hook();a.onstatechange=hook;store.set("stagepad_midi",true)}catch(e){show({midi:"MIDI no disponible acá"})}}
 
+/* aviso: se descarta deslizándolo a cualquier costado o hacia abajo, o con la cruz */
+function Toast({t,label,f}){
+  const box=useRef(),p=useRef(null),bye=()=>{clearTimeout(toT);show({toast:null})};
+  const at=(x,y,o)=>{const e=box.current;e.style.transform=`translate(${x}px,${y}px)`;e.style.opacity=o};
+  const down=e=>{if(e.target.closest("button"))return;clearTimeout(toT);p.current={x:e.clientX,y:e.clientY};box.current.style.transition="none";e.currentTarget.setPointerCapture(e.pointerId)};
+  const go=e=>{if(!p.current)return;const x=e.clientX-p.current.x,y=Math.max(0,e.clientY-p.current.y);at(x,y,Math.max(.25,1-Math.hypot(x,y)/260))};
+  const up=e=>{if(!p.current)return;const x=e.clientX-p.current.x,y=e.clientY-p.current.y;p.current=null;box.current.style.transition="transform .18s ease-out,opacity .18s ease-out";
+    if(Math.abs(x)>56||y>36){at(Math.abs(x)>y?Math.sign(x)*innerWidth:0,Math.abs(x)>y?0:120,0);setTimeout(bye,170)}else{at(0,0,1);toT=setTimeout(bye,3000)}};
+  return html`<div className="fixed z-30 bottom-24 inset-x-4 flex justify-center pointer-events-none"><div ref=${box} role="status" onPointerDown=${down} onPointerMove=${go} onPointerUp=${up} onPointerCancel=${up} className="pointer-events-auto touch-none select-none cursor-grab max-w-full flex items-center gap-2 bg-bone text-ink rounded-md pl-4 pr-1.5 py-1.5 text-[15px] font-medium">
+    <span className="py-1.5 leading-snug">${t}</span>${f&&html`<button className="h-10 px-3 shrink-0 rounded bg-ink/10 hover:bg-ink/20 transition-colors" onClick=${()=>{bye();f()}}>${label}</button>`}<button aria-label="Cerrar aviso" onClick=${bye} className="w-10 h-10 shrink-0 rounded text-[20px] leading-none hover:bg-ink/10 transition-colors">×</button></div></div>`;
+}
+
 function App(){
   const [,f]=useState(0);bump=()=>f(n=>n+1);const dirty=isDirty(),D={help:Help,name:Name,share:Share,recv:Recv}[U.dlg];
   return html`<div className="min-h-[100dvh] flex flex-col max-w-[680px] mx-auto px-4 wide:max-w-[1480px] wide:h-[100dvh] wide:min-h-[640px]">
@@ -352,7 +364,7 @@ function App(){
       <button aria-label="Cómo se usa" onClick=${()=>show({dlg:"help"})} className="w-11 h-11 low:w-10 low:h-10 rounded-full border border-hair text-ash hover:text-bone hover:border-bone/40 transition-colors">?</button></header>
     <main className="flex-1 min-h-0 flex flex-col gap-1 wide:grid wide:gap-0 wide:border-t wide:border-hair wide:grid-cols-[290px_repeat(3,minmax(0,1fr))] wide:grid-rows-[minmax(0,1fr)_minmax(0,1.22fr)] wide:[grid-template-areas:'l_s_t_v'_'l_r_x_f']"><${Stage}/><${Deck}/></main>
     <${Transport}/>
-    ${U.toast&&html`<div role="status" className="fixed z-30 bottom-24 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-32px)] flex items-center gap-3 bg-bone text-ink rounded-md pl-4 pr-2 py-1.5 text-[15px] font-medium"><span className="py-1.5">${U.toast.t}</span>${U.toast.f&&html`<button className="h-10 px-3 rounded bg-ink/10 hover:bg-ink/20 transition-colors" onClick=${()=>{const g=U.toast.f;U.toast=null;g()}}>${U.toast.label}</button>`}</div>`}
+    ${U.toast&&html`<${Toast} key=${U.toast.id} ...${U.toast}/>`}
     ${D&&html`<${D} key=${U.dlg}/>`}</div>`;
 }
 
