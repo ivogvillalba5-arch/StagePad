@@ -1,0 +1,352 @@
+"use strict";
+{
+/* ================= MOTOR: el mismo sonido de StagePad ================= */
+const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
+const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",1],["Suave",4],["Muy suave",8]];
+const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
+const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct"];
+const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
+const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* Mismo formato que las listas exportadas por la versión anterior */
+const clean=s=>({name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0)});
+const cleanList=a=>{if(!Array.isArray(a)||!a.length)throw Error("lista");return a.slice(0,200).map(clean)};
+const DEMO=[["Apertura (ejemplo)",120,7,0],["Alabanza (ejemplo)",96,2,0],["Adoración (ejemplo)",68,2,1],["Cierre (ejemplo)",74,9,2]].map(([name,bpm,key,tex])=>clean({name,bpm,key,tex}));
+
+const saved=store.get("stagepad_songs",null);
+let ask=null;
+let songs=Array.isArray(saved)?saved.map(clean):DEMO.map(s=>({...s}));
+const S={...DEMO[0],cut:60,mv:35,sp:55,vm:70,vp:65,metOn:true,padOn:true,split:false,xf:1,cur:0,playing:false};
+{const c=store.get("stagepad_cfg",{});for(const k of["cut","mv","sp","vm","vp"])S[k]=lim(c[k],0,100,S[k]);S.xf=lim(c.xf,0,2,1);for(const k of["metOn","padOn","split"])if(typeof c[k]==="boolean")S[k]=c[k];S.cur=lim(c.cur,-1,songs.length-1,0)}
+const saveSongs=()=>store.set("stagepad_songs",songs);
+const saveCfg=()=>{const {cut,mv,sp,vm,vp,xf,metOn,padOn,split,cur}=S;store.set("stagepad_cfg",{cut,mv,sp,vm,vp,xf,metOn,padOn,split,cur})};
+const sigI=()=>SIGS.findIndex(x=>x.join("/")===S.sig);
+const isComp=()=>{const [n,d]=SIGS[sigI()];return d===8&&n%3===0};
+const cfg=()=>{const [n]=SIGS[sigI()],dot=isComp()&&S.comp==="dot";return{beats:dot?n/3:n,tpb:(dot?TPB_D:TPB_N)[S.sub]}};
+const keyTx=s=>`${DO[s.key]} ${s.minor?"menor":"mayor"} (${CD[s.key]}${s.minor?"m":""})`;
+const fields=o=>Object.fromEntries(FIELDS.map(k=>[k,o[k]]));
+const isDirty=()=>{const s=songs[S.cur];return !!s&&FIELDS.some(k=>s[k]!==S[k])};
+
+/* ---------- sonido ---------- */
+let wet,dry,airBuf,heard=false;
+let ctx,metBus,padIn,padBus,metPan,padPan,metAn,padAn,gen,timer,nextT=0,idx=0,queue=[],voice=null,vkey="";
+function init(){
+  if(ctx){if(ctx.state!=="running")ctx.resume();return}
+  ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:"interactive"});
+  metBus=ctx.createGain();padIn=ctx.createGain();padBus=ctx.createGain();metPan=ctx.createStereoPanner();padPan=ctx.createStereoPanner();
+  metAn=ctx.createAnalyser();padAn=ctx.createAnalyser();metAn.fftSize=padAn.fftSize=512;
+  /* sala: primeros rebotes sueltos y una cola larga que se va oscureciendo, distinta en cada oído */
+  const sr=ctx.sampleRate,n=Math.round(sr*6),ir=ctx.createBuffer(2,n,sr);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c),pre=Math.round(sr*.028);let y=0,z=0;
+    for(let i=pre;i<n;i++){const q=(i-pre)/(n-pre),k=.5*Math.exp(-q*5)+.04;y+=(Math.random()*2-1-y)*k;z+=(y-z)*.004;d[i]=(y-z)*Math.exp(-q*6.2)*(1-q)*Math.min(1,(i-pre)/(sr*.06))/Math.sqrt(k)}
+    for(const [ms,g] of c?[[19,.5],[31,-.4],[47,.3],[68,-.22]]:[[14,.5],[37,-.38],[53,.3],[61,-.24]])d[Math.round(sr*ms/1000)]+=g*.5}
+  airBuf=ctx.createBuffer(1,sr*4,sr);{const d=airBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  const rev=ctx.createConvolver();wet=ctx.createGain();dry=ctx.createGain();rev.buffer=ir;
+  /* pegamento: une el pad y evita picos cuando se cruzan dos acordes */
+  const glue=ctx.createDynamicsCompressor();glue.threshold.value=-16;glue.ratio.value=2.5;glue.attack.value=.05;glue.release.value=.4;glue.knee.value=20;
+  padIn.connect(dry);dry.connect(glue);padIn.connect(rev);rev.connect(wet);wet.connect(glue);glue.connect(padBus);
+  metBus.gain.value=0;padBus.gain.value=0;
+  metBus.connect(metPan);metPan.connect(ctx.destination);metBus.connect(metAn);
+  padBus.connect(padPan);padPan.connect(ctx.destination);padBus.connect(padAn);
+  mix();
+}
+function mix(){
+  if(!ctx)return;const t=ctx.currentTime;
+  metBus.gain.setTargetAtTime(S.metOn?S.vm/100*.8:0,t,.008);padBus.gain.setTargetAtTime(S.vp/100,t,.03);
+  wet.gain.setTargetAtTime(S.sp/100*1.1,t,.05);dry.gain.setTargetAtTime(1-S.sp/100*.45,t,.05);
+  metPan.pan.setTargetAtTime(S.split?-1:0,t,.02);padPan.pan.setTargetAtTime(S.split?1:0,t,.02);
+}
+function dropGen(){if(gen){gen.gain.value=0;const o=gen;gen=null;setTimeout(()=>o.disconnect(),60)}}
+/* click de madera: golpe corto de ruido y un cuerpo afinado que cae apenas */
+function click(t,type){
+  const [f,v,d]=type===0?[1580,.95,.06]:type===1?[1060,.75,.05]:[820,.26,.035],out=ctx.createGain();out.connect(gen);
+  for(const [m,g,k] of[[1,1,1],[2.41,.38,.55]]){const o=ctx.createOscillator(),e=ctx.createGain();o.frequency.setValueAtTime(f*m*1.18,t);o.frequency.exponentialRampToValueAtTime(f*m,t+.008);
+    e.gain.setValueAtTime(.0001,t);e.gain.exponentialRampToValueAtTime(v*g,t+.0012);e.gain.exponentialRampToValueAtTime(.0001,t+d*k);o.connect(e);e.connect(out);o.start(t);o.stop(t+d+.02);o.onended=()=>{o.disconnect();e.disconnect()}}
+  const n=ctx.createBufferSource(),b=ctx.createBiquadFilter(),e=ctx.createGain();n.buffer=airBuf;b.type="bandpass";b.frequency.value=f*2.2;b.Q.value=1.2;e.gain.setValueAtTime(v*.55,t);e.gain.exponentialRampToValueAtTime(.0001,t+.012);n.connect(b);b.connect(e);e.connect(out);n.start(t,Math.random()*3,.02);n.onended=()=>out.disconnect();
+}
+function sched(){
+  if(!S.playing||!gen)return;
+  const {beats,tpb}=cfg(),total=beats*tpb,ahead=document.hidden?1.8:.12;
+  if(nextT<ctx.currentTime-.2)nextT=ctx.currentTime+.03;
+  while(nextT<ctx.currentTime+ahead){
+    idx%=total;const beat=Math.floor(idx/tpb),sub=idx%tpb;
+    click(nextT,sub?2:beat?1:0);queue.push({t:nextT,i:idx});
+    nextT+=60/S.bpm/tpb;idx++;
+  }
+}
+function restart(){dropGen();gen=ctx.createGain();gen.connect(metBus);idx=0;queue=[];nextT=ctx.currentTime+.05;heard=S.metOn;sched()}
+document.addEventListener("visibilitychange",()=>{sched();if(!document.hidden)wake()});
+
+let lock=null;
+async function wake(){try{if(S.playing&&!document.hidden&&(!lock||lock.released))lock=await navigator.wakeLock.request("screen")}catch(e){}}
+function play(){init();S.playing=true;restart();clearInterval(timer);timer=setInterval(sched,25);padSync();wake();ui()}
+function stop(){S.playing=false;clearInterval(timer);dropGen();queue=[];padSync();paint(-1);try{lock?.release()}catch(e){}lock=null;ui()}
+const toggle=()=>S.playing?stop():play();
+
+/* ---------- pad: cada acorde entra y sale con su propia curva ---------- */
+/* ondas propias, armadas armónico por armónico */
+const harm=(n,f)=>Array.from({length:n},(_,i)=>f(i+1));
+const FORM=[[640,120,1],[1080,150,.62],[2550,260,.26],[3300,320,.16]];
+const HW={sine:()=>[1],soft:()=>harm(22,n=>Math.pow(n,-1.3)*Math.exp(-n/11)),tri:()=>harm(9,n=>n%2?1/(n*n):0),
+  bow:()=>harm(28,n=>Math.pow(n,-1.05)*(n===2?1.25:n===5?.7:1)*Math.exp(-n/16)),glass:()=>[1,.04,.2,.02,.06,0,.025],
+  reed:()=>[.7,1,.32,.62,0,.24,0,.2,0,0,0,.06],
+  vox:f=>harm(Math.min(40,Math.max(6,Math.floor(5200/f))),n=>Math.pow(n,-.55)*(.03+FORM.reduce((a,[c,w,g])=>a+g*Math.exp(-Math.pow((n*f-c)/w,2)),0)))};
+const PW=new Map();
+function wave(w,f){
+  const k=w==="vox"?w+Math.round(12*Math.log2(f)):w;if(PW.has(k))return PW.get(k);
+  const a=HW[w](f),re=new Float32Array(a.length+1),im=new Float32Array(a.length+1);a.forEach((v,i)=>{const p=i*i*.7;re[i+1]=v*Math.sin(p);im[i+1]=v*Math.cos(p)});
+  const q=ctx.createPeriodicWave(re,im);PW.set(k,q);return q;
+}
+/* capas: onda, múltiplo, nivel, desafinación, lugar en el estéreo, cuánto respira */
+const TX=[
+ {p:[["soft",1,.5,-7,-.7,.15],["soft",1,.5,7,.7,.15],["sine",.5,.38,0,0,0],["soft",2,.16,3,.2,.7]],lp:.95,v:1.1},
+ {p:[["sine",1,.5,0,0,.1],["tri",2,.3,-4,-.7,.5],["tri",2,.3,4,.7,.5],["glass",3,.13,2,-.4,.9],["glass",4,.12,-3,.5,.9]],lp:1.8,v:1.15},
+ {p:[["bow",1,.42,-11,-.8,.2],["bow",1,.34,-3,-.25,.25],["bow",1,.34,5,.3,.25],["bow",1,.42,12,.8,.2],["bow",.5,.3,0,0,0]],lp:.46,vib:6,body:[[290,2.5],[1150,2]],v:1},
+ {p:[["reed",.5,.6,-1,-.4,0],["reed",.5,.6,1,.4,0]],lp:1,turn:.8,v:1.3},
+ {p:[["sine",1,.45,0,0,.1],["soft",2,.22,-6,-.7,.4],["soft",2,.22,6,.7,.4],["glass",4,.16,-5,.5,.95],["glass",8,.06,5,-.5,.95]],lp:2.6,v:1.3},
+ {p:[["vox",1,.5,-9,-.7,.25],["vox",1,.45,2,0,.25],["vox",1,.5,10,.7,.25],["vox",2,.13,-4,.3,.7]],lp:2.4,vib:9,air:.05,v:1},
+ {p:[["sine",.5,.85,0,0,0],["soft",.5,.3,4,0,.3],["tri",1,.5,-4,-.5,.2],["tri",1,.5,4,.5,.2]],lp:.4,sat:1,v:1},
+ {p:[["sine",1,.45,-3,-.5,.3],["sine",1,.45,3,.5,.3],["tri",2,.14,0,0,.8]],lp:1.6,air:.55,v:1.15}];
+const cutHz=tx=>(180+Math.pow(S.cut/100,2)*9000)*tx.lp;
+const UP=Float32Array.from({length:65},(_,i)=>Math.sin(i/64*Math.PI/2)),DN=Float32Array.from({length:65},(_,i)=>i===64?0:Math.cos(i/64*Math.PI/2));
+const xfs=()=>XF[S.xf][1];
+const CH=[m=>[[0,1],[7,.7],[12,.6],[m?15:16,.45]],()=>[[0,1],[7,.75],[12,.6],[19,.35]],()=>[[0,1],[7,.7],[12,.55],[14,.38],[19,.25]]];
+const SAT=Float32Array.from({length:513},(_,i)=>Math.tanh((i/256-1)*2.2)/Math.tanh(2.2)*.47);
+function makeVoice(){
+  const tx=TX[S.tex],t=ctx.currentTime,oscs=[],node=(k,p={})=>{const n=ctx["create"+k]();for(const q in p)n[q] instanceof AudioParam?n[q].value=p[q]:n[q]=p[q];return n};
+  const gain=v=>node("Gain",{gain:v}),osc=(w,f)=>{const o=ctx.createOscillator();w==="lfo"||w==="sine"?0:o.setPeriodicWave(wave(w,f));o.frequency.value=f;o.start(t);oscs.push(o);return o};
+  const a=gain(0),out=gain(1),lp=node("BiquadFilter",{type:"lowpass",frequency:cutHz(tx),Q:.5}),hp=node("BiquadFilter",{type:"highpass",frequency:34,Q:.6});
+  a.gain.setValueCurveAtTime(UP,t,Math.max(1,xfs()));lp.connect(hp);hp.connect(a);a.connect(out);out.connect(padIn);
+  /* al entrar, el sonido se abre de a poco; después el movimiento lo mueve lento */
+  lp.detune.setValueAtTime(-900,t);lp.detune.linearRampToValueAtTime(0,t+3.5);
+  const mv=gain(S.mv*14);osc("lfo",.09).connect(mv);mv.connect(lp.detune);
+  let into=lp;
+  if(tx.sat){const w=node("WaveShaper",{curve:SAT,oversample:"2x"});w.connect(into);into=w}
+  for(const [f,g] of tx.body||[]){const b=node("BiquadFilter",{type:"peaking",frequency:f,Q:1.1,gain:g});b.connect(into);into=b}
+  if(tx.turn){const g=gain(1),d=gain(.08),p=node("StereoPanner"),e=gain(.3),l=osc("lfo",tx.turn),m=osc("lfo",tx.turn*.93);l.connect(d);d.connect(g.gain);m.connect(e);e.connect(p.pan);g.connect(p);p.connect(into);into=g}
+  /* tres respiraciones lentas y tres afinaciones que derivan, repartidas entre las capas */
+  const breath=[.061,.093,.137].map(f=>osc("lfo",f)),drift=[.11,.17,.23].map(f=>{const g=gain(2.5);osc("lfo",f).connect(g);return g}),vib=tx.vib?[4.7,5.3,5.05].map(f=>{const g=gain(0);g.gain.setTargetAtTime(tx.vib,t+.6,.8);osc("lfo",f).connect(g);return g}):null;
+  const base=36+S.key+12*S.oct;let q=0;
+  CH[S.chord](S.minor).forEach(([semi,ng],i)=>{
+    let dest=into;if(i>2){dest=node("BiquadFilter",{type:"lowpass",frequency:1500*(1+S.oct)});dest.connect(into)}
+    const f=440*Math.pow(2,(base+semi-69)/12),pans={};
+    for(const [w,mult,g,det,pn,sw] of tx.p){
+      if(mult<1&&i&&w!=="reed")continue;
+      const o=osc(w,f*mult),og=gain(g*ng*.15*tx.v);o.detune.value=det;drift[q%3].connect(o.detune);vib?.[q%3].connect(o.detune);
+      if(sw){const b=gain(g*ng*.15*tx.v*sw*.6*(q%2?1:-1));breath[(q+i)%3].connect(b);b.connect(og.gain)}
+      if(!pans[pn]){pans[pn]=node("StereoPanner",{pan:pn});pans[pn].connect(dest)}
+      o.connect(og);og.connect(pans[pn]);q++;
+    }
+    if(tx.air&&i<3)[-.6,.6].forEach((pn,k)=>{const n=ctx.createBufferSource(),b=node("BiquadFilter",{type:"bandpass",frequency:f*(k?4:2),Q:14}),g=gain(tx.air*ng*tx.v*.8),p=node("StereoPanner",{pan:pn}),h=gain(tx.air*ng*tx.v*.3);n.buffer=airBuf;n.loop=true;breath[(i+k)%3].connect(h);h.connect(g.gain);n.connect(b);b.connect(g);g.connect(p);p.connect(into);n.start(t,i+k*.7);oscs.push(n)});
+  });
+  return{out,lp,oscs,tx,mv};
+}
+function stopVoice(v,sec){
+  const t=ctx.currentTime;v.out.gain.setValueCurveAtTime(DN,t,sec);
+  v.oscs.forEach(o=>o.stop(t+sec+.1));setTimeout(()=>v.out.disconnect(),(sec+.4)*1000);
+}
+function padSync(){
+  if(!ctx)return;
+  const k=[S.key,S.chord?0:S.minor,S.tex,S.chord,S.oct].join();
+  if(!(S.playing&&S.padOn)){if(voice){stopVoice(voice,2.5);voice=null;vkey=""}return}
+  if(voice&&vkey===k)return;
+  if(voice)stopVoice(voice,xfs());voice=makeVoice();vkey=k;
+}
+
+/* Si el metrónomo todavía no sonó en este tema, entra desde el primer pulso; si solo estaba apagado, sigue en su lugar */
+function setMet(on){const was=S.metOn;S.metOn=on;if(on&&!was&&S.playing&&!heard)restart();if(on&&S.playing)heard=true;mix()}
+const enc=a=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(a)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const dec=s=>JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0))));
+function parse(t){t=t.trim();if(t[0]==="[")return cleanList(JSON.parse(t));const m=t.match(/lista=([\w-]+)/);return cleanList(dec(m?m[1]:t))}
+
+/* ================= INTERFAZ EN REACT ================= */
+const {useState,useEffect,useRef}=React,html=htm.bind(React.createElement);
+const web=self===top&&/^https?:$/.test(location.protocol);
+const cx=(...a)=>a.filter(Boolean).join(" ");
+const U={dlg:null,edit:-1,toast:null,got:"",page:0,midi:"Conectar pedal MIDI"};
+let bump=()=>{},cells=[],lit=null,toT;
+function ui(){saveCfg();bump()}
+function paint(i){lit?.classList.remove("lit");lit=i<0||!S.metOn?null:cells[i];lit?.classList.add("lit")}
+const show=p=>{Object.assign(U,p);bump()};
+function toast(t,label,f){clearTimeout(toT);show({toast:{t,label,f}});toT=setTimeout(()=>show({toast:null}),f?7000:2800)}
+
+/* ---------- acciones ---------- */
+const beat=p=>{Object.assign(S,p);if(S.playing)restart();ui()},pad=p=>{Object.assign(S,p);padSync();ui()},level=p=>{Object.assign(S,p);mix();ui()};
+const setBpm=v=>{S.bpm=lim(v,30,300,S.bpm);ui()};
+const togM=()=>{setMet(!S.metOn);ui()},togP=()=>pad({padOn:!S.padOn});
+let taps=[];const tap=()=>{const n=performance.now();if(n-taps.at(-1)>2000)taps=[];taps.push(n);if(taps.length>8)taps.shift();if(taps.length>1)setBpm(60000*(taps.length-1)/(n-taps[0]))};
+const keepOld=()=>{const o=songs.map(s=>({...s})),c=S.cur;return()=>{songs=o;S.cur=c;saveSongs();ui()}};
+function load(i){
+  const s=songs[i];if(!s)return;
+  if(i!==S.cur&&isDirty()){const j=S.cur,n=songs[j].name,f=fields(S);toast(`No se guardaron los cambios de "${n}".`,"Guardarlos",()=>{if(songs[j]?.name===n){Object.assign(songs[j],f);saveSongs();ui()}})}
+  S.cur=i;Object.assign(S,fields(s));if(S.playing)restart();padSync();ui();
+}
+const step=d=>load(S.cur<0?0:S.cur+d);
+function move(i,d){const j=i+d;if(!songs[j])return;[songs[i],songs[j]]=[songs[j],songs[i]];if(S.cur===i)S.cur=j;else if(S.cur===j)S.cur=i;U.edit=j;saveSongs();ui()}
+function remove(i){const u=keepOld(),n=songs[i].name;songs.splice(i,1);if(S.cur===i)S.cur=-1;else if(S.cur>i)S.cur--;saveSongs();U.dlg=null;ui();toast(`Borraste "${n}".`,"Deshacer",u)}
+const what=i=>{setMet(i!==1);pad({padOn:i!==2})};
+
+/* ---------- piezas ---------- */
+const Seg=({items,at,on,label})=>html`<div role="group" aria-label=${label} className="shrink-0 flex rounded-md border border-hair divide-x divide-hair overflow-hidden">
+  ${items.map((t,i)=>html`<button key=${t} aria-pressed=${i===at} onClick=${()=>on(i)} className=${cx("flex-auto min-w-0 px-1.5 h-11 low:h-10 text-[14px] leading-tight font-medium transition-colors duration-200 wide:low:h-9",i===at?"bg-bone text-ink":"text-ash hover:text-bone hover:bg-bone/5 active:bg-bone/10")}>${t}</button>`)}</div>`;
+const Label=({children})=>html`<div className="text-[14px] text-ash mb-1.5">${children}</div>`;
+const Fader=({label,value,min=0,max=100,on,aria})=>html`<label className="grid grid-cols-[88px_1fr_44px] items-center gap-3 border-b border-hair last:border-0"><span className="text-[15px] font-medium">${label}</span>
+  <input type="range" className="fader" aria-label=${aria||label} min=${min} max=${max} value=${value} style=${{"--v":(value-min)/(max-min)*100+"%"}} onChange=${e=>on(+e.target.value)} onPointerUp=${e=>e.target.blur()}/><span className="font-mono tabular-nums text-[13px] text-right">${value}</span></label>`;
+const Panel=({id,title,children,area})=>html`<section id=${id} aria-label=${title} className=${cx("noscroll snap-start snap-always shrink-0 w-full flex flex-col justify-evenly gap-2 low:gap-1.5 overflow-y-auto wide:w-auto wide:shrink wide:justify-between wide:p-5 wide:low:p-3 wide:border-hair",area)}>
+  <h2 className="hidden wide:block font-title font-bold text-[23px] leading-none">${title}</h2>${children}</section>`;
+const Wave=({i})=>{const y=Array.from({length:49},(_,k)=>TX[i].p.reduce((a,[w,m,g])=>a+g*HW[w](260).reduce((z,h,n)=>z+h*Math.sin(2*Math.PI*(n+1)*m*k/24),0),0)),m=Math.max(...y.map(Math.abs));
+  return html`<svg viewBox="0 0 48 20" className="w-11 h-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><path d=${"M"+y.map((u,k)=>k+" "+(10-u/m*8).toFixed(1)).join("L")}/></svg>`};
+
+function Line(){
+  const box=useRef(),{beats,tpb}=cfg();
+  useEffect(()=>{lit=null;cells=[...box.current.querySelectorAll(".cell")]},[beats,tpb]);
+  return html`<div ref=${box} aria-hidden="true" className=${cx("flex h-7 low:h-5",beats>8?"gap-1":"gap-2",!S.metOn&&"off")}>${Array.from({length:beats},(_,b)=>html`<div key=${beats+"-"+tpb+"-"+b} className="flex-1 flex gap-px">${Array.from({length:tpb},(_,k)=>html`<i key=${k} className=${cx("cell flex-1",!k&&"head",!k&&!b&&"first")}/>`)}</div>`)}</div>`;
+}
+const Nudge=({d})=>html`<button aria-label=${(d>0?"Subir ":"Bajar ")+Math.abs(d)} onClick=${()=>setBpm(S.bpm+d)} className="h-12 low:h-10 rounded-md border border-hair font-mono tabular-nums text-[14px] text-ash transition duration-150 hover:text-bone hover:border-bone/40 active:scale-95 active:bg-bone active:text-ink">${d>0?"+":"−"}${Math.abs(d)}</button>`;
+
+function Stage(){
+  const s=songs[S.cur],w=S.metOn?(S.padOn?0:2):S.padOn?1:-1;
+  return html`<section aria-label="Tema y tempo" className="grid gap-3 low:gap-2 content-between py-3 low:py-2 border-y border-hair wide:border-0 wide:border-l wide:border-b wide:p-5 wide:low:p-3 wide:[grid-area:s]">
+    <div className="flex items-baseline justify-between gap-4"><h1 className="font-title font-extrabold text-[36px] low:text-[31px] leading-[1.15] -my-1 truncate">${s?s.name:"Sin tema elegido"}</h1>
+      <span className="font-mono text-[13px] text-live shrink-0">${DO[S.key]}${S.minor?" menor":""} <span className="text-ash">${CD[S.key]}${S.minor?"m":""}</span></span></div>
+    <${Line}/>
+    <div className="grid grid-cols-[1fr_1fr_2.4fr_1fr_1fr] gap-1.5 items-center"><${Nudge} d=${-5}/><${Nudge} d=${-1}/>
+      <div className="text-center"><div className="font-mono font-medium tabular-nums text-[42px] low:text-[35px] leading-none tracking-[-.06em]">${S.bpm}</div><div className="text-[13px] leading-none text-ash mt-1.5">por minuto</div></div>
+      <${Nudge} d=${1}/><${Nudge} d=${5}/></div>
+    <${Seg} label="Qué suena al tocar Play" items=${["Los dos","Solo pad","Solo metrónomo"]} at=${w} on=${what}/></section>`;
+}
+
+function Songs(){
+  const box=useRef();
+  useEffect(()=>{const b=box.current,c=b?.querySelector("[data-cur]");if(!c)return;const x=c.getBoundingClientRect(),y=b.getBoundingClientRect();
+    if(x.right>y.right+2||x.left<y.left-2)b.scrollBy({left:x.left-y.left,behavior:"smooth"});if(x.bottom>y.bottom+2||x.top<y.top-2)b.scrollBy({top:x.top-y.top,behavior:"smooth"})},[S.cur,songs.length]);
+  return html`<${Panel} id="temas" title="Lista de temas" area="wide:[grid-area:l] wide:!pl-0">
+    ${songs.length?html`<div ref=${box} className="noscroll flex-1 min-h-[116px] grid grid-flow-col gap-x-5 [grid-template-rows:repeat(auto-fill,minmax(54px,1fr))] auto-cols-[minmax(84%,1fr)] overflow-x-auto snap-x wide:flex wide:flex-col wide:overflow-y-auto">
+      ${songs.map((s,i)=>{const on=i===S.cur;return html`<div key=${i} data-cur=${on||undefined} className=${cx("group snap-start flex items-stretch border-b border-hair transition-colors max-h-[72px] wide:shrink-0 wide:min-h-[60px]",on?"bg-bone/[.06]":"hover:bg-bone/[.03]")}>
+        <button onClick=${()=>load(i)} aria-current=${on||undefined} className="flex-1 min-w-0 flex items-center gap-4 text-left pl-3 active:bg-bone/10 transition-colors">
+          <span className=${cx("font-mono tabular-nums text-[13px] w-5 shrink-0",on?"text-live":"text-ash")}>${i+1}</span>
+          <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-[16px] leading-tight">${s.name}</span><span className="block text-[14px] text-ash leading-tight mt-0.5">${keyTx(s)}</span></span>
+          <span className=${cx("font-mono tabular-nums text-[14px] shrink-0",on?"text-bone":"text-ash")}>${s.bpm}</span></button>
+        <button onClick=${()=>show({dlg:"name",edit:i})} aria-label=${"Editar "+s.name} className="w-11 shrink-0 text-ash text-[20px] hover:text-bone transition-colors">⋮</button></div>`})}</div>`
+    :html`<p className="flex-1 grid place-content-center text-ash text-center">Todavía no hay temas. Elegí un tono y un tempo, y tocá Agregar.</p>`}
+    <div className="shrink-0 grid grid-cols-3 gap-1.5 [&>button]:px-1">${[["Agregar",()=>show({dlg:"name",edit:-1})],["Compartir",()=>songs.length?show({dlg:"share"}):toast("Primero agregá algún tema.")],["Recibir",()=>show({dlg:"recv",got:""})]].map(([t,f])=>html`<${Btn} key=${t} on=${f}>${t}<//>`)}</div><//>`;
+}
+const Btn=({on,main,type="button",children,disabled,className})=>html`<button type=${type} disabled=${disabled} onClick=${on} className=${cx("h-11 low:h-10 px-3 rounded-md text-[14px] font-medium transition duration-150 active:scale-[.97] disabled:opacity-35",main?"bg-live text-ink hover:brightness-110":"border border-hair hover:border-bone/40 hover:bg-bone/5",className)}>${children}</button>`;
+
+const BLACK=[1,3,6,8,10],COL=[1,2,3,4,5,7,8,9,10,11,12,13];
+const Keys=()=>html`<div className="flex-1 grid grid-cols-[repeat(14,minmax(0,1fr))] grid-rows-[58%_42%] min-h-[118px] max-h-[230px]">${DO.map((d,i)=>{const b=BLACK.includes(i),on=S.key===i;return html`<button key=${d} aria-pressed=${on} onClick=${()=>pad({key:i})} style=${{gridColumn:`${COL[i]}/span 2`,gridRow:b?"1":"1/3"}}
+  className=${cx("flex flex-col justify-end items-center rounded-b transition-colors duration-200 leading-tight",b?"z-10 mx-[3px] pb-1.5 text-[14px] border border-t-0":"mx-px pb-2 text-[16px]",on?"bg-live text-ink border-live":b?"bg-ink text-bone border-bone/30 hover:bg-deck":"bg-bone text-ink hover:bg-white")}><span className="font-semibold">${d}</span><span className="font-mono text-[13px] opacity-75">${CD[i]}</span></button>`})}</div>`;
+
+const Meter=({k})=>html`<div className="h-[3px] bg-bone/10 mb-2"><i data-vu=${k} className="block h-full bg-bone origin-left" style=${{transform:"scaleX(0)"}}/></div>`;
+const Chan=({name,on,tog,value,set,k})=>html`<div><div className="grid grid-cols-[128px_1fr_40px] gap-3 items-center"><button aria-pressed=${on} onClick=${tog} className="h-11 low:h-10 flex items-center gap-2.5 text-[15px] font-medium group"><span className=${cx("w-9 h-5 rounded-full p-0.5 transition-colors duration-200",on?"bg-live":"bg-bone/20")}><span className=${cx("block w-4 h-4 rounded-full bg-ink transition-transform duration-200",on&&"translate-x-4")}/></span>${name}</button>
+  <input type="range" className="fader" aria-label=${"Volumen de "+name} min="0" max="100" value=${value} style=${{"--v":value+"%"}} onChange=${e=>set(+e.target.value)} onPointerUp=${e=>e.target.blur()}/><span className="font-mono tabular-nums text-[13px] text-right">${value}</span></div><${Meter} k=${k}/></div>`;
+
+const PAGES=["Temas","Tono","Sonido","Volumen","Ritmo","Efectos"];
+function Deck(){
+  const pg=useRef(),tb=useRef(),go=i=>{const c=pg.current.children;pg.current.scrollTo({left:c[i].offsetLeft-c[0].offsetLeft,behavior:"smooth"})};
+  goPage=go;
+  const onScroll=()=>{const c=pg.current.children,i=Math.round(pg.current.scrollLeft/(c[1].offsetLeft-c[0].offsetLeft||1));if(i!==U.page){show({page:i});const t=tb.current,b=t.children[i];t.scrollTo({left:b.offsetLeft-t.offsetLeft-(t.clientWidth-b.offsetWidth)/2,behavior:"smooth"})}};
+  return html`<${React.Fragment}>
+  <div ref=${tb} role="tablist" className="noscroll wide:hidden flex -mx-4 px-4 overflow-x-auto shrink-0">${PAGES.map((t,i)=>html`<button key=${t} role="tab" aria-selected=${i===U.page} onClick=${()=>go(i)} className=${cx("relative flex-auto px-3 h-11 low:h-10 text-[15px] font-medium transition-colors after:absolute after:inset-x-3 after:bottom-1 after:h-0.5 after:bg-live after:transition-transform after:duration-300",i===U.page?"text-bone after:scale-x-100":"text-ash hover:text-bone after:scale-x-0")}>${t}</button>`)}</div>
+  <div ref=${pg} onScroll=${onScroll} className="noscroll relative flex-1 min-h-[240px] low:min-h-[205px] flex gap-4 -mx-4 px-4 scroll-px-4 overflow-x-auto snap-x snap-mandatory wide:contents">
+    <${Songs}/>
+    <${Panel} id="tono" title="Tono del pad" area="wide:[grid-area:t] wide:border-l wide:border-b"><${Keys}/><${Seg} label="Modo" items=${["Mayor","Menor"]} at=${+S.minor} on=${i=>pad({minor:!!i})}/><//>
+    <${Panel} id="sonido" title="Sonido del pad" area="wide:[grid-area:x] wide:border-l">
+      <div className="shrink-0 grid grid-cols-4 gap-px bg-hair border border-hair rounded-md overflow-hidden">${TEXN.map((t,i)=>html`<button key=${t} aria-pressed=${S.tex===i} onClick=${()=>pad({tex:i})} className=${cx("h-[54px] low:h-[46px] wide:h-[48px] wide:low:h-[42px] grid place-items-center content-center gap-1 text-[14px] leading-none font-medium transition-colors duration-200",S.tex===i?"bg-bone text-ink":"bg-ink text-ash hover:text-bone hover:bg-deck")}><${Wave} i=${i}/>${t}</button>`)}</div>
+      <div><${Label}>Notas del acorde<//><${Seg} label="Notas del acorde" items=${CHN} at=${S.chord} on=${i=>pad({chord:i})}/></div>
+      <div><${Label}>Altura<//><${Seg} label="Altura" items=${OCN} at=${S.oct} on=${i=>pad({oct:i})}/></div><//>
+    <${Panel} id="volumen" title="Volumen" area="wide:[grid-area:v] wide:border-l wide:border-b">
+      <${Chan} name="Metrónomo" k="m" on=${S.metOn} tog=${togM} value=${S.vm} set=${v=>level({vm:v})}/><${Chan} name="Pad" k="p" on=${S.padOn} tog=${togP} value=${S.vp} set=${v=>level({vp:v})}/>
+      <div><${Label}>${S.split?"Izquierda: metrónomo. Derecha: pad.":"Salida de audio"}<//><${Seg} label="Salida de audio" items=${["Todo junto","Separada"]} at=${+S.split} on=${i=>level({split:!!i})}/></div><//>
+    <${Panel} id="ritmo" title="Ritmo" area="wide:[grid-area:r] wide:border-l">
+      <div className="grid grid-cols-[1fr_auto] gap-4 items-center"><input type="range" className="fader" aria-label="Tempo" min="30" max="300" value=${S.bpm} style=${{"--v":(S.bpm-30)/2.7+"%"}} onChange=${e=>setBpm(e.target.value)} onPointerUp=${e=>e.target.blur()}/><${Btn} on=${tap}>Marcar tempo<//></div>
+      <div><${Label}>Compás<//><div className="grid grid-cols-8 gap-px bg-hair border border-hair rounded-md overflow-hidden">${SIGS.map((g,i)=>{const t=g.join("/"),on=S.sig===t;return html`<button key=${t} aria-pressed=${on} onClick=${()=>beat({sig:t})} className=${cx("h-11 low:h-10 font-mono tabular-nums text-[13px] tracking-[-.08em] transition-colors duration-200",on?"bg-bone text-ink":"bg-ink text-ash hover:text-bone hover:bg-deck")}>${t}</button>`})}</div></div>
+      ${isComp()&&html`<${Seg} label="Cómo contar" items=${["De a 3 corcheas","Cada corchea"]} at=${S.comp==="dot"?0:1} on=${i=>beat({comp:i?"eighth":"dot"})}/>`}
+      <div><${Label}>Golpes por pulso<//><${Seg} label="Golpes por pulso" items=${SUBS} at=${S.sub} on=${i=>beat({sub:i})}/></div><//>
+    <${Panel} id="efectos" title="Efectos del pad" area="wide:[grid-area:f] wide:border-l">
+      <div><${Fader} label="Brillo" value=${S.cut} on=${v=>{S.cut=v;voice?.lp.frequency.setTargetAtTime(cutHz(voice.tx),ctx.currentTime,.05);ui()}}/><${Fader} label="Movimiento" value=${S.mv} on=${v=>{S.mv=v;voice?.mv.gain.setTargetAtTime(v*14,ctx.currentTime,.1);ui()}}/><${Fader} label="Eco de sala" value=${S.sp} on=${v=>level({sp:v})}/></div>
+      <div><${Label}>Al pasar de un tono a otro<//><${Seg} label="Transición" items=${XF.map(x=>x[0])} at=${S.xf} on=${i=>{S.xf=i;ui()}}/></div><//>
+  </div><//>`;
+}
+let goPage=()=>{};
+
+function Transport(){
+  const pv=songs[S.cur-1],nx=songs[S.cur+1],side="min-w-0 h-[66px] low:h-[54px] rounded-md border border-hair px-3 transition duration-150 enabled:hover:border-bone/40 enabled:hover:bg-bone/5 enabled:active:scale-[.98] disabled:text-ash/60";
+  const Side=({t,s,on})=>html`<button className=${side} disabled=${!s} onClick=${on}><span className="block text-[15px] font-medium leading-tight">${t}</span>${s&&html`<span className="block truncate text-[13px] text-ash leading-tight mt-0.5">${s.name}</span>`}</button>`;
+  return html`<nav aria-label="Controles" className="sticky bottom-0 z-20 bg-ink grid grid-cols-[1fr_1.25fr_1fr] gap-2 pt-2 pb-3 low:pb-2 wide:border-t wide:border-hair wide:pt-3">
+    ${Side({t:"Anterior",s:pv,on:()=>step(-1)})}
+    <button id="play" onClick=${toggle} className=${cx("h-[66px] low:h-[54px] rounded-md font-title font-extrabold text-[30px] leading-none transition duration-200 active:scale-[.98]",S.playing?"bg-bone text-ink hover:bg-white":"bg-live text-ink hover:brightness-110")}>${S.playing?"Parar":"Play"}</button>
+    ${Side({t:"Siguiente",s:nx,on:()=>step(1)})}</nav>`;
+}
+
+function Dialog({title,children}){
+  const d=useRef();useEffect(()=>{const e=d.current;e.showModal();return()=>e.close()},[]);
+  return html`<dialog ref=${d} onCancel=${e=>{e.preventDefault();close()}} aria-label=${title} className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-auto bg-deck text-bone border border-bone/20 rounded-lg p-6"><h2 className="font-title font-extrabold text-[32px] leading-none mb-4">${title}</h2>${children}</dialog>`;
+}
+const close=()=>{store.set("stagepad_seen",true);show({dlg:null})};
+const input="w-full bg-ink border border-bone/20 rounded-md px-3 py-3 text-[16px] text-bone placeholder:text-ash focus:border-bone transition-colors";
+function Help(){return html`<${Dialog} title="Cómo se usa"><ol className="border-t border-hair">${[["Tema","Elegí uno de la lista. El tono y el tempo se ponen solos."],["Play","Suenan el pad y el metrónomo, o solo uno: lo elegís debajo del tempo."],["Siguiente","Pasa al próximo tema. El pad cambia de tono suavemente."]].map(([a,b])=>html`<li key=${a} className="grid grid-cols-[84px_1fr] gap-3 py-3 border-b border-hair"><b className="font-title font-bold text-[20px] leading-none pt-0.5">${a}</b><span className="text-[15px] leading-snug">${b}</span></li>`)}</ol>
+  <p className="text-[14px] text-ash mt-3 wide:hidden">Deslizá al costado para ver más opciones.</p><p className="hidden wide:block text-[14px] text-ash mt-3">Espacio: play o parar. Flechas: cambiar de tema. M: metrónomo. P: pad. T: marcar tempo.</p>
+  <div className="grid gap-2 mt-5"><${Btn} main on=${close}>Entendido<//><${Btn} on=${midi}>${U.midi}<//></div><//>`}
+function Name(){
+  const s=songs[U.edit],[v,set]=useState(s?s.name:"");
+  const ok=e=>{e.preventDefault();const n=v.trim();if(s){if(n)s.name=n}else{songs.push(clean({...fields(S),name:n||"Tema "+(songs.length+1)}));S.cur=songs.length-1}saveSongs();U.dlg=null;ui();if(!s)toast(`"${songs[S.cur].name}" quedó en la lista.`)};
+  return html`<${Dialog} title=${s?"Editar tema":"Agregar tema"}><form onSubmit=${ok}><input className=${input} autoFocus maxLength="60" aria-label="Nombre del tema" placeholder="Nombre del tema" value=${v} onChange=${e=>set(e.target.value)}/>
+    <p className="text-[14px] text-ash mt-2">${s?`Puesto ${U.edit+1} de ${songs.length}.`:`Se guarda en ${keyTx(S)}, a ${S.bpm} por minuto, con el sonido ${TEXN[S.tex]}.`}</p>
+    ${s&&html`<div className="grid grid-cols-3 gap-2 mt-4"><${Btn} disabled=${!U.edit} on=${()=>move(U.edit,-1)}>Subir<//><${Btn} disabled=${U.edit===songs.length-1} on=${()=>move(U.edit,1)}>Bajar<//><${Btn} on=${()=>remove(U.edit)}>Borrar<//></div>`}
+    <div className="grid grid-cols-2 gap-2 mt-2"><${Btn} on=${close}>Cerrar<//><${Btn} main type="submit">Guardar<//></div></form><//>`;
+}
+function Share(){
+  const t=useRef(),code=(web?location.href.split("#")[0]+"#":"")+"lista="+enc(songs);
+  const send=()=>navigator.share({title:"Lista de temas",url:code}).catch(()=>{}),file=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(songs,null,1)],{type:"application/json"}));a.download="lista-de-temas.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+  const copy=async()=>{try{await navigator.clipboard.writeText(code)}catch(e){t.current.select();if(!document.execCommand("copy"))return}close();toast("Copiado. Ya lo podés pegar en WhatsApp.")};
+  return html`<${Dialog} title="Compartir lista"><p className="text-[15px] text-ash mb-3">${web?"Mandá este enlace. Quien lo abra recibe tu lista, con tonos y tempos.":"Mandá este código. La otra persona lo pega en Recibir."}</p><textarea ref=${t} readOnly aria-label="Código de la lista" className=${cx(input,"h-24 resize-none font-mono text-[13px] break-all")} value=${code}/><div className="grid grid-cols-2 gap-2 mt-3">${web&&navigator.share&&html`<${Btn} main className="col-span-2" on=${send}>Enviar<//>`}<${Btn} main=${!(web&&navigator.share)} on=${copy}>Copiar<//>${web&&html`<${Btn} on=${file}>Guardar archivo<//>`}<${Btn} on=${close}>Cerrar<//></div><//>`;
+}
+function Recv(){
+  const [v,set]=useState(U.got),[m,msg]=useState(U.got?"Te compartieron una lista de temas. ¿Qué querés hacer?":"Pegá el código o el enlace que te mandaron."),fl=useRef();
+  const take=rep=>{let g;try{g=parse(v)}catch(e){msg("No pude leer esa lista. Fijate de copiarla entera.");return}const u=keepOld();songs=rep?g:songs.concat(g);if(rep)S.cur=-1;saveSongs();U.dlg=null;ui();goPage(0);toast(rep?"Lista reemplazada.":g.length===1?"Se sumó 1 tema.":`Se sumaron ${g.length} temas.`,"Deshacer",u)};
+  return html`<${Dialog} title="Recibir lista"><p role="status" className="text-[15px] text-ash mb-3">${m}</p><textarea autoFocus aria-label="Lista recibida" className=${cx(input,"h-24 resize-none break-all")} value=${v} onChange=${e=>set(e.target.value)}/><div className="grid gap-2 mt-3"><${Btn} main on=${()=>take(false)}>Sumar a mi lista<//><${Btn} on=${()=>take(true)}>Reemplazar mi lista<//><${Btn} on=${()=>fl.current.click()}>Abrir un archivo<//><input ref=${fl} type="file" hidden accept=".json,application/json,text/plain" onChange=${async e=>{const f=e.target.files[0];if(f){set(await f.text());msg("Archivo abierto. ¿Qué querés hacer?")}}}/><${Btn} on=${close}>Cancelar<//></div><//>`;
+}
+/* ---------- pedal MIDI: solo pide permiso si lo tocan ---------- */
+function onMidi(e){const [st,a,b]=e.data,c=st&0xf0,id=c===0x90&&b>0?a-60:c===0xB0&&b>0?a-20:-1;if(id===0)step(-1);else if(id===1)step(1);else if(id===2)toggle()}
+async function midi(){try{const a=await navigator.requestMIDIAccess(),hook=()=>{let n=0;a.inputs.forEach(i=>{i.onmidimessage=onMidi;n++});show({midi:n?`Pedal conectado (${n})`:"Listo. Enchufá el pedal"})};hook();a.onstatechange=hook;store.set("stagepad_midi",true)}catch(e){show({midi:"MIDI no disponible acá"})}}
+
+function App(){
+  const [,f]=useState(0);bump=()=>f(n=>n+1);const dirty=isDirty(),D={help:Help,name:Name,share:Share,recv:Recv}[U.dlg];
+  return html`<div className="min-h-[100dvh] flex flex-col max-w-[680px] mx-auto px-4 wide:max-w-[1480px] wide:h-[100dvh] wide:min-h-[640px]">
+    <header className="flex items-center gap-2 h-14 low:h-12 shrink-0"><div className="font-title font-extrabold text-[27px] leading-none mr-auto">StagePad</div>
+      ${dirty&&html`<${React.Fragment}><${Btn} on=${()=>load(S.cur)}>Deshacer<//><${Btn} main on=${()=>{Object.assign(songs[S.cur],fields(S));saveSongs();ui();toast("Cambios guardados.")}}>Guardar<//><//>`}
+      ${ask&&!dirty&&html`<${Btn} on=${async()=>{const a=ask;ask=null;a.prompt();await a.userChoice;ui()}}>Instalar<//>`}
+      <button aria-label="Cómo se usa" onClick=${()=>show({dlg:"help"})} className="w-11 h-11 low:w-10 low:h-10 rounded-full border border-hair text-ash hover:text-bone hover:border-bone/40 transition-colors">?</button></header>
+    <main className="flex-1 min-h-0 flex flex-col gap-1 wide:grid wide:gap-0 wide:border-t wide:border-hair wide:grid-cols-[290px_repeat(3,minmax(0,1fr))] wide:grid-rows-[minmax(0,1fr)_minmax(0,1.22fr)] wide:[grid-template-areas:'l_s_t_v'_'l_r_x_f']"><${Stage}/><${Deck}/></main>
+    <${Transport}/>
+    ${U.toast&&html`<div role="status" className="fixed z-30 bottom-24 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-32px)] flex items-center gap-3 bg-bone text-ink rounded-md pl-4 pr-2 py-1.5 text-[15px] font-medium"><span className="py-1.5">${U.toast.t}</span>${U.toast.f&&html`<button className="h-10 px-3 rounded bg-ink/10 hover:bg-ink/20 transition-colors" onClick=${()=>{const g=U.toast.f;U.toast=null;g()}}>${U.toast.label}</button>`}</div>`}
+    ${D&&html`<${D} key=${U.dlg}/>`}</div>`;
+}
+
+/* ---------- pulso y medidores: directo al DOM, sin redibujar React ---------- */
+const lv={m:0,p:0},buf=new Float32Array(512);
+function loop(){
+  if(S.playing&&ctx){let last=null;const now=ctx.currentTime-(ctx.outputLatency||0);while(queue.length&&queue[0].t<=now)last=queue.shift();if(last)paint(last.i)}
+  for(const [k,an] of[["m",metAn],["p",padAn]]){let l=0;if(an){an.getFloatTimeDomainData(buf);let s=0;for(const x of buf)s+=x*x;l=Math.min(1,Math.sqrt(s/buf.length)*4)}lv[k]=Math.max(l,lv[k]*.9);const e=document.querySelector(`[data-vu=${k}]`);if(e)e.style.transform=`scaleX(${lv[k].toFixed(3)})`}
+  requestAnimationFrame(loop);
+}
+document.addEventListener("click",e=>{if(e.detail>0)e.target.closest("button")?.blur()});
+document.addEventListener("keydown",e=>{
+  const t=e.target,k=e.key.toLowerCase();
+  if(e.ctrlKey||e.metaKey||e.altKey||U.dlg||/^(INPUT|TEXTAREA)$/.test(t.tagName))return;
+  if(k===" "){if(t.tagName==="BUTTON")return;e.preventDefault();if(!e.repeat)toggle()}
+  else if(k==="arrowleft"||k==="arrowup"){e.preventDefault();if(!e.repeat)step(-1)}else if(k==="arrowright"||k==="arrowdown"){e.preventDefault();if(!e.repeat)step(1)}
+  else if(e.repeat)return;else if(k==="m")togM();else if(k==="p")togP();else if(k==="t")tap();
+});
+if(songs[S.cur])Object.assign(S,fields(songs[S.cur]));
+function fromLink(){if(!location.hash.startsWith("#lista="))return false;U.got=location.hash.slice(1);U.dlg="recv";history.replaceState(null,"",location.pathname);return true}
+if(!fromLink()&&!store.get("stagepad_seen",false))U.dlg="help";
+addEventListener("hashchange",()=>{if(fromLink())bump()});
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();ask=e;bump()});addEventListener("appinstalled",()=>{ask=null;bump()});
+if(web&&store.get("stagepad_midi",false))midi();
+if(web&&"serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${App}/>`);
+requestAnimationFrame(loop);
+}

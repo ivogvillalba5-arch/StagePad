@@ -1,0 +1,29 @@
+@font-face{font-family:"Big Shoulders Display";font-weight:700;font-display:swap;src:url(fuentes/big-shoulders-display-700.woff2) format("woff2")}
+@font-face{font-family:"Big Shoulders Display";font-weight:800;font-display:swap;src:url(fuentes/big-shoulders-display-800.woff2) format("woff2")}
+@font-face{font-family:"Instrument Sans";font-weight:400;font-display:swap;src:url(fuentes/instrument-sans-400.woff2) format("woff2")}
+@font-face{font-family:"Instrument Sans";font-weight:500;font-display:swap;src:url(fuentes/instrument-sans-500.woff2) format("woff2")}
+@font-face{font-family:"Instrument Sans";font-weight:600;font-display:swap;src:url(fuentes/instrument-sans-600.woff2) format("woff2")}
+@font-face{font-family:"Martian Mono";font-weight:400;font-display:swap;src:url(fuentes/martian-mono-400.woff2) format("woff2")}
+@font-face{font-family:"Martian Mono";font-weight:500;font-display:swap;src:url(fuentes/martian-mono-500.woff2) format("woff2")}
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+/* Grafito y hueso. Ámbar solo para lo que está vivo: pulso, tono, tema actual y Play */
+:root{color-scheme:dark}
+html,body{margin:0;background:#151412;color:#ece7db}
+body{font-family:"Instrument Sans",system-ui,sans-serif;overflow-x:clip;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.wait{font:800 30px/1 "Big Shoulders Display","Arial Narrow",sans-serif;display:grid;place-items:center;min-height:100dvh}
+:focus-visible{outline:2px solid #ece7db;outline-offset:3px}
+.noscroll{scrollbar-width:none}.noscroll::-webkit-scrollbar{display:none}
+.fader{--v:50%;-webkit-appearance:none;appearance:none;width:100%;height:40px;background:none;cursor:pointer;display:block;margin:0}
+.fader::-webkit-slider-runnable-track{height:2px;background:linear-gradient(90deg,#ffab1f var(--v),#ece7db33 0)}
+.fader::-moz-range-track{height:2px;background:linear-gradient(90deg,#ffab1f var(--v),#ece7db33 0)}
+.fader::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:30px;margin-top:-14px;border-radius:3px;background:#ece7db;border:0;transition:transform .15s}
+.fader::-moz-range-thumb{width:14px;height:30px;border-radius:3px;background:#ece7db;border:0}
+.fader:active::-webkit-slider-thumb{transform:scaleY(1.15)}
+.cell{background:#ece7db26;transition:background .28s}.cell.head{background:#ece7db4d}.cell.first{background:#ffab1f66}
+.cell.lit{background:#ece7db;transition:none}.cell.first.lit{background:#ffab1f}
+.off .cell{background:#ece7db14}
+dialog::backdrop{background:#0b0a09d9}
+dialog[open]{animation:in .2s ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

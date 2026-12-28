@@ -1,0 +1,1 @@
+module.exports={content:['./index.html','./app.js'],theme:{extend:{screens:{wide:'1240px',low:{raw:'(max-height:690px)'}},colors:{ink:'#151412',deck:'#1e1c19',bone:'#ece7db',ash:'#a8a294',live:'#ffab1f',hair:'rgba(236,231,219,.14)'},fontFamily:{title:['"Big Shoulders Display"','sans-serif'],sans:['"Instrument Sans"','sans-serif'],mono:['"Martian Mono"','monospace']}}}}
