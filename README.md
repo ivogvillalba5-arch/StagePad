@@ -15,6 +15,7 @@ En el celular, las opciones se recorren deslizando al costado.
 ## Qué más hace
 
 - Ocho sonidos de pad, tres tipos de acorde y tres alturas, que se guardan en cada tema.
+- Arpegio digital a tiempo con el tema: tres sonidos, cuatro dibujos y tres figuras.
 - Brillo, movimiento, eco de sala y velocidad de cambio entre tonos.
 - Notas en los dos sistemas: Do (C), Re (D), Mi (E).
 - Compartir la lista con un enlace o guardarla como archivo.
@@ -22,7 +23,7 @@ En el celular, las opciones se recorren deslizando al costado.
 - Pedal MIDI (Chrome o Edge). Notas 60, 61 y 62, o CC 20, 21 y 22: anterior, siguiente y play.
 - Se instala como app y funciona sin internet.
 
-Atajos: Espacio, play o parar. Flechas, cambiar de tema. M, metrónomo. P, pad. T, marcar tempo.
+Atajos: Espacio, play o parar. Flechas, cambiar de tema. M, metrónomo. P, pad. A, arpegio. T, marcar tempo.
 
 ## Para modificarla
 
