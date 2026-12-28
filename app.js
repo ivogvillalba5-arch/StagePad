@@ -3,9 +3,9 @@
 /* ================= MOTOR DE SONIDO ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
-const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Piano","Arpa","Campana","Saw"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Piano","Arpa","Campana","Saw"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARV=["Ninguno","Pocos","Muchos"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
 const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
-const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct","arp","aSnd","aPat","aRate","aSeq"];
+const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct","arp","aSnd","aPat","aRate","aSeq","aVar"];
 const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
 const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
@@ -13,7 +13,7 @@ const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??
 const okSeq=q=>/^[0-5.]{2,16}$/.test(q)&&/\d/.test(q);
 const cleanArps=a=>Array.isArray(a)?a.filter(x=>okSeq(x?.s)).slice(0,40).map(x=>({n:String(x.n||"Arpegio").slice(0,24),s:x.s})):[];
 /* Mismo formato que las listas exportadas por la versión anterior */
-const clean=s=>{const aSeq=okSeq(s?.aSeq)?s.aSeq:"";return{name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0),arp:!!s?.arp,aSnd:lim(s?.aSnd,0,3,0),aPat:lim(s?.aPat,0,aSeq?4:3,0),aRate:lim(s?.aRate,0,2,0),aSeq}};
+const clean=s=>{const aSeq=okSeq(s?.aSeq)?s.aSeq:"";return{name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0),arp:!!s?.arp,aSnd:lim(s?.aSnd,0,3,0),aPat:lim(s?.aPat,0,aSeq?4:3,0),aRate:lim(s?.aRate,0,2,0),aSeq,aVar:lim(s?.aVar,0,2,1)}};
 const cleanList=a=>{if(!Array.isArray(a)||!a.length)throw Error("lista");return a.slice(0,200).map(clean)};
 const DEMO=[["Apertura (ejemplo)",120,7,0],["Alabanza (ejemplo)",96,2,0],["Adoración (ejemplo)",68,2,1],["Cierre (ejemplo)",74,9,2]].map(([name,bpm,key,tex])=>clean({name,bpm,key,tex}));
 
@@ -32,7 +32,7 @@ const fields=o=>Object.fromEntries(FIELDS.map(k=>[k,o[k]]));
 const isDirty=()=>{const s=songs[S.cur];return !!s&&FIELDS.some(k=>s[k]!==S[k])};
 
 /* ---------- sonido ---------- */
-let arpBus,arpDel,arpAn,arpT=0,arpI=0,arpSrc=[],arpBuf=[],arpQ=[];
+let arpBus,arpLp,arpLast=null,arpDel,arpAn,arpT=0,arpI=0,arpSrc=[],arpBuf=[],arpQ=[];
 let airBuf,heard=false;
 let ctx,metBus,padIn,padBus,metPan,padPan,metAn,padAn,gen,timer,nextT=0,idx=0,queue=[],voice=null,vkey="";
 function init(){
@@ -46,7 +46,7 @@ function init(){
   /* arpegio: notas ya preparadas y un eco a tiempo con el tema. Sale por el lado del pad */
   arpBus=ctx.createGain();arpBus.gain.value=0;arpDel=ctx.createDelay(2);arpAn=ctx.createAnalyser();arpAn.fftSize=512;
   {const fb=ctx.createGain(),wet=ctx.createGain(),tone=ctx.createBiquadFilter();fb.gain.value=.38;wet.gain.value=.42;tone.type="lowpass";tone.frequency.value=1700;arpDel.delayTime.value=eco();
-  arpBus.connect(padPan);arpBus.connect(arpDel);arpDel.connect(tone);tone.connect(fb);fb.connect(arpDel);tone.connect(wet);wet.connect(padPan);arpBus.connect(arpAn)}
+  arpLp=ctx.createBiquadFilter();arpLp.type="lowpass";arpLp.Q.value=.4;arpLp.frequency.value=5000;arpBus.connect(arpLp);arpLp.connect(padPan);arpLp.connect(arpDel);arpDel.connect(tone);tone.connect(fb);fb.connect(arpDel);tone.connect(wet);wet.connect(padPan);arpLp.connect(arpAn)}
   arpBuf=[0,1,2,3].map(pluck);
   metBus.gain.value=0;padBus.gain.value=0;
   metBus.connect(metPan);metPan.connect(ctx.destination);metBus.connect(metAn);
@@ -84,9 +84,27 @@ function arpNotes(){
   return [up,[...up].reverse(),[...up,...up.slice(1,-1).reverse()],[0,2,1,3,2,4,3,L-1]][S.aPat].map(i=>N[i]);
 }
 function arpRate(){const c=isComp(),dot=c&&S.comp==="dot";return(dot?[3,3,6]:SIGS[sigI()][1]===8?[1,1.5,2]:[2,3,4])[S.aRate]}
-function arpNote(semi,t,hard,pan){
+/* Variación: frases de cuatro compases. El primero dice el dibujo tal cual y los otros se van soltando,
+   siempre con notas del acorde. El primer paso de cada vuelta no se toca, así se sigue reconociendo */
+function arpPick(seq,hard){
+  const k=arpI%seq.length,raw=seq[k];
+  if(!S.aVar||U.dlg==="arp"||!k)return raw;
+  const bar=Math.floor(arpI/(arpRate()*cfg().beats))%4,odds=[[0,.22,.34,.5],[.25,.42,.55,.65]][S.aVar-1][bar]*(hard?.5:1),R=Math.random;
+  if(R()>odds)return raw;
+  if(raw!==null&&R()<.35)return null;
+  if(raw===null&&(S.aVar<2||R()<.5))return null;
+  const o=[...new Set(ownNotes())],i=raw===null?2:o.indexOf(raw),near=o.filter((x,j)=>j!==i&&Math.abs(j-i)<=2&&x!==arpLast);
+  return near.length?near[Math.floor(R()*near.length)]:raw;
+}
+/* el brillo y la fuerza suben y bajan despacio, cada uno a su ritmo */
+function arpAir(t){
+  const p=arpI/(arpRate()*cfg().beats),d=U.dlg==="arp"?0:S.aVar;
+  arpLp.frequency.setTargetAtTime(d?2700*Math.pow(2,Math.sin(p*2*Math.PI/7)*[.55,.95][d-1]):5000,t,.3);
+  return d?1+Math.sin(p*2*Math.PI/4-1)*[.13,.22][d-1]:1;
+}
+function arpNote(semi,t,hard,pan,lev=1){
   const n=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner(),base=48+(S.key>7?S.key-12:S.key); /* una octava grave: arriba suena a alarma */
-  n.buffer=arpBuf[S.aSnd];n.playbackRate.value=Math.pow(2,(base+semi-60)/12);g.gain.value=(hard?1:.7+Math.random()*.12)*Math.pow(2,-semi/36);p.pan.value=pan;
+  n.buffer=arpBuf[S.aSnd];n.playbackRate.value=Math.pow(2,(base+semi-60)/12);g.gain.value=lev*(hard?1:.7+Math.random()*.12)*Math.pow(2,-semi/36);p.pan.value=pan;
   n.connect(g);g.connect(p);p.connect(arpBus);n.start(t);n.onended=()=>p.disconnect();arpSrc.push({n,t});
 }
 function arpSched(until){
@@ -98,7 +116,7 @@ function arpSched(until){
   arpSrc=arpSrc.filter(x=>x.t>ctx.currentTime);
   while(arpT<until){
     const k=arpI%seq.length;arpQ.push({t:arpT,k});
-    if(seq[k]!==null)arpNote(seq[k],arpT,arpI%arpRate()===0,arpI%2?.25:-.25);
+    const hard=arpI%arpRate()===0,x=arpPick(seq,hard),lev=arpAir(arpT);if(x!==null){arpNote(x,arpT,hard,arpI%2?.25:-.25,lev);arpLast=x}
     arpT+=step;arpI++;
   }
 }
@@ -329,7 +347,7 @@ const Meter=({k})=>html`<div className="h-[3px] bg-bone/10 mb-2"><i data-vu=${k}
 const Chan=({name,on,tog,value,set,k})=>html`<div><div className="grid grid-cols-[128px_1fr_40px] gap-3 items-center"><button aria-pressed=${on} onClick=${tog} className="h-11 low:h-10 flex items-center gap-2.5 text-[15px] font-medium group"><span className=${cx("w-9 h-5 rounded-full p-0.5 transition-colors duration-200",on?"bg-live":"bg-bone/20")}><span className=${cx("block w-4 h-4 rounded-full bg-ink transition-transform duration-200",on&&"translate-x-4")}/></span>${name}</button>
   <input type="range" className="fader" aria-label=${"Volumen de "+name} min="0" max="100" value=${value} style=${{"--v":value+"%"}} onChange=${e=>set(+e.target.value)} onPointerUp=${e=>e.target.blur()}/><span className="font-mono tabular-nums text-[13px] text-right">${value}</span></div><${Meter} k=${k}/></div>`;
 
-const Row=({label,children})=>html`<div className="grid grid-cols-[66px_1fr] items-center gap-2 wide:grid-cols-[46px_1fr] wide:gap-1"><span className="text-[14px] text-ash">${label}</span>${children}</div>`;
+const Row=({label,children})=>html`<div className="grid grid-cols-[66px_1fr] items-center gap-2 wide:grid-cols-[53px_1fr] wide:gap-1 wide:[&_button]:h-9"><span className="text-[14px] text-ash">${label}</span>${children}</div>`;
 /* en la computadora, Efectos y Arpegio comparten lugar */
 const Swap=()=>html`<div className="hidden wide:flex gap-5">${["Efectos del pad","Arpegio"].map((t,i)=>html`<button key=${t} aria-pressed=${U.fx===i} onClick=${()=>show({fx:i})} className=${cx("font-title font-bold text-[23px] leading-none transition-colors",U.fx===i?"text-bone":"text-ash/70 hover:text-bone")}>${t}${i&&S.arp?html`<span className="inline-block w-2 h-2 rounded-full bg-live ml-2 align-middle"/>`:""}</button>`)}</div>`;
 const PAGES=["Temas","Tono","Sonido","Arpegio","Volumen","Ritmo","Efectos"];
@@ -350,7 +368,8 @@ function Deck(){
       <${Chan} name="Arpegio" k="a" on=${S.arp} tog=${togA} value=${S.va} set=${v=>level({va:v})}/>
       <${Row} label="Sonido"><${Seg} label="Sonido del arpegio" items=${ARS} at=${S.aSnd} on=${i=>arpSet({aSnd:i,arp:true})}/><//>
       <${Row} label="Dibujo"><${Seg} tight label="Dibujo del arpegio" items=${ARP} at=${S.aPat} on=${i=>i===4?show({dlg:"arp"}):arpSet({aPat:i,arp:true})}/><//>
-      <${Row} label="Figura"><${Seg} label="Figura del arpegio" items=${ARR} at=${S.aRate} on=${i=>{arpCut();arpI=-1;arpSet({aRate:i,arp:true})}}/><//><//>
+      <${Row} label="Figura"><${Seg} label="Figura del arpegio" items=${ARR} at=${S.aRate} on=${i=>{arpCut();arpI=-1;arpSet({aRate:i,arp:true})}}/><//>
+      <${Row} label="Cambios"><${Seg} label="Cuánto varía el arpegio" items=${ARV} at=${S.aVar} on=${i=>arpSet({aVar:i,arp:true})}/><//><//>
     <${Panel} id="volumen" title="Volumen" area="wide:[grid-area:v] wide:border-l wide:border-b">
       <${Chan} name="Metrónomo" k="m" on=${S.metOn} tog=${togM} value=${S.vm} set=${v=>level({vm:v})}/><${Chan} name="Pad" k="p" on=${S.padOn} tog=${togP} value=${S.vp} set=${v=>level({vp:v})}/>
       <div><${Label}>${S.split?"Izquierda: metrónomo. Derecha: pad.":"Salida de audio"}<//><${Seg} label="Salida de audio" items=${["Todo junto","Separada"]} at=${+S.split} on=${i=>level({split:!!i})}/></div><//>
