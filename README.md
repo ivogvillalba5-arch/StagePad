@@ -1,4 +1,4 @@
-# StagePad
+# Remanso
 
 Pads, metrónomo y lista de temas para tocar en vivo. Pensada para que la maneje cualquiera del equipo de multimedia, desde el celular o la computadora.
 
@@ -32,6 +32,7 @@ Hecha con React, Tailwind CSS y Web Audio API. Las librerías y las tipografías
 - `app.js`: el sonido y la interfaz.
 - `estilos.fuente.css` y `tailwind.config.js`: el diseño. Si cambiás clases, volvé a generar `estilos.css`:
   `npx tailwindcss@3.4.17 -i estilos.fuente.css -o estilos.css --minify`
+- El enlace y los nombres internos siguen siendo `StagePad`, el nombre anterior, para no perder los temas guardados.
 - `sw.js`: al publicar cambios, subí el número de versión.
 
 Desarrollada con ayuda de Claude (IA). React y htm tienen licencias MIT y Apache 2.0; las tipografías, SIL Open Font License.
