@@ -1,6 +1,6 @@
 "use strict";
 {
-/* ================= MOTOR: el mismo sonido de StagePad ================= */
+/* ================= MOTOR DE SONIDO ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
 const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Cristal","Pulso","Campana"],ARP=["Sube","Baja","Vaivén","Salteado"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
@@ -358,13 +358,13 @@ function Transport(){
 
 function Dialog({title,children}){
   const d=useRef();useEffect(()=>{const e=d.current;e.showModal();return()=>e.close()},[]);
-  return html`<dialog ref=${d} onCancel=${e=>{e.preventDefault();close()}} aria-label=${title} className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-auto bg-deck text-bone border border-bone/20 rounded-lg p-6"><h2 className="font-title font-extrabold text-[32px] leading-none mb-4">${title}</h2>${children}</dialog>`;
+  return html`<dialog ref=${d} onCancel=${e=>{e.preventDefault();close()}} aria-label=${title} className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-auto bg-deck text-bone border border-bone/20 rounded-lg p-6 low:p-4"><h2 className="font-title font-extrabold text-[32px] leading-none mb-4">${title}</h2>${children}</dialog>`;
 }
 const close=()=>{store.set("stagepad_seen",true);show({dlg:null})};
 const input="w-full bg-ink border border-bone/20 rounded-md px-3 py-3 text-[16px] text-bone placeholder:text-ash focus:border-bone transition-colors";
 function Help(){return html`<${Dialog} title="Cómo se usa"><ol className="border-t border-hair">${[["Tema","Elegí uno de la lista. El tono y el tempo se ponen solos."],["Play","Suenan el pad y el metrónomo, o solo uno: lo elegís debajo del tempo."],["Siguiente","Pasa al próximo tema. El pad cambia de tono suavemente."]].map(([a,b])=>html`<li key=${a} className="grid grid-cols-[84px_1fr] gap-3 py-3 border-b border-hair"><b className="font-title font-bold text-[20px] leading-none pt-0.5">${a}</b><span className="text-[15px] leading-snug">${b}</span></li>`)}</ol>
   <p className="text-[14px] text-ash mt-3 wide:hidden">Deslizá al costado para ver más opciones.</p><p className="hidden wide:block text-[14px] text-ash mt-3">Espacio: play o parar. Flechas: cambiar de tema. M: metrónomo. P: pad. A: arpegio. T: marcar tempo.</p>
-  <div className="grid gap-2 mt-5"><${Btn} main on=${close}>Entendido<//><${Btn} on=${midi}>${U.midi}<//></div><//>`}
+  <div className="grid gap-2 mt-5"><${Btn} main on=${close}>Entendido<//><${Btn} on=${midi}>${U.midi}<//></div><p className="text-[14px] text-ash text-center mt-4">Hecha en Misiones</p><//>`}
 function Name(){
   const s=songs[U.edit],[v,set]=useState(s?s.name:"");
   const ok=e=>{e.preventDefault();const n=v.trim();if(s){if(n)s.name=n}else{songs.push(clean({...fields(S),name:n||"Tema "+(songs.length+1)}));S.cur=songs.length-1}saveSongs();U.dlg=null;ui();if(!s)toast(`"${songs[S.cur].name}" quedó en la lista.`)};
@@ -375,7 +375,7 @@ function Name(){
 }
 function Share(){
   const t=useRef(),code=(web?location.href.split("#")[0]+"#":"")+"lista="+enc(songs);
-  const send=()=>navigator.share({title:"Lista de temas",url:code}).catch(()=>{}),file=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(songs,null,1)],{type:"application/json"}));a.download="lista-de-temas.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+  const send=()=>navigator.share({title:"Remanso: lista de temas",url:code}).catch(()=>{}),file=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(songs,null,1)],{type:"application/json"}));a.download="lista-de-temas.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
   const copy=async()=>{try{await navigator.clipboard.writeText(code)}catch(e){t.current.select();if(!document.execCommand("copy"))return}close();toast("Copiado. Ya lo podés pegar en WhatsApp.")};
   return html`<${Dialog} title="Compartir lista"><p className="text-[15px] text-ash mb-3">${web?"Mandá este enlace. Quien lo abra recibe tu lista, con tonos y tempos.":"Mandá este código. La otra persona lo pega en Recibir."}</p><textarea ref=${t} readOnly aria-label="Código de la lista" className=${cx(input,"h-24 resize-none font-mono text-[13px] break-all")} value=${code}/><div className="grid grid-cols-2 gap-2 mt-3">${web&&navigator.share&&html`<${Btn} main className="col-span-2" on=${send}>Enviar<//>`}<${Btn} main=${!(web&&navigator.share)} on=${copy}>Copiar<//>${web&&html`<${Btn} on=${file}>Guardar archivo<//>`}<${Btn} on=${close}>Cerrar<//></div><//>`;
 }
@@ -403,7 +403,7 @@ function Toast({t,label,f}){
 function App(){
   const [,f]=useState(0);bump=()=>f(n=>n+1);const dirty=isDirty(),D={help:Help,name:Name,share:Share,recv:Recv}[U.dlg];
   return html`<div className="min-h-[100dvh] flex flex-col max-w-[680px] mx-auto px-4 wide:max-w-[1480px] wide:h-[100dvh] wide:min-h-[640px]">
-    <header className="flex items-center gap-2 h-14 low:h-12 shrink-0"><div className="font-title font-extrabold text-[27px] leading-none mr-auto">StagePad</div>
+    <header className="flex items-center gap-2 h-14 low:h-12 shrink-0"><div className="font-title font-extrabold text-[27px] leading-none mr-auto">Remanso</div>
       ${dirty&&html`<${React.Fragment}><${Btn} on=${()=>load(S.cur)}>Deshacer<//><${Btn} main on=${()=>{Object.assign(songs[S.cur],fields(S));saveSongs();ui();toast("Cambios guardados.")}}>Guardar<//><//>`}
       ${ask&&!dirty&&html`<${Btn} on=${async()=>{const a=ask;ask=null;a.prompt();await a.userChoice;ui()}}>Instalar<//>`}
       <button aria-label="Cómo se usa" onClick=${()=>show({dlg:"help"})} className="w-11 h-11 low:w-10 low:h-10 rounded-full border border-hair text-ash hover:text-bone hover:border-bone/40 transition-colors">?</button></header>
