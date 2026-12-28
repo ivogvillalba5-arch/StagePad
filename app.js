@@ -3,7 +3,7 @@
 /* ================= MOTOR DE SONIDO ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
-const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Piano","Arpa","Campana"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Piano","Arpa","Campana","Saw"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
 const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
 const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct","arp","aSnd","aPat","aRate","aSeq"];
 const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
@@ -13,7 +13,7 @@ const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??
 const okSeq=q=>/^[0-5.]{2,16}$/.test(q)&&/\d/.test(q);
 const cleanArps=a=>Array.isArray(a)?a.filter(x=>okSeq(x?.s)).slice(0,40).map(x=>({n:String(x.n||"Arpegio").slice(0,24),s:x.s})):[];
 /* Mismo formato que las listas exportadas por la versión anterior */
-const clean=s=>{const aSeq=okSeq(s?.aSeq)?s.aSeq:"";return{name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0),arp:!!s?.arp,aSnd:lim(s?.aSnd,0,2,0),aPat:lim(s?.aPat,0,aSeq?4:3,0),aRate:lim(s?.aRate,0,2,0),aSeq}};
+const clean=s=>{const aSeq=okSeq(s?.aSeq)?s.aSeq:"";return{name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0),arp:!!s?.arp,aSnd:lim(s?.aSnd,0,3,0),aPat:lim(s?.aPat,0,aSeq?4:3,0),aRate:lim(s?.aRate,0,2,0),aSeq}};
 const cleanList=a=>{if(!Array.isArray(a)||!a.length)throw Error("lista");return a.slice(0,200).map(clean)};
 const DEMO=[["Apertura (ejemplo)",120,7,0],["Alabanza (ejemplo)",96,2,0],["Adoración (ejemplo)",68,2,1],["Cierre (ejemplo)",74,9,2]].map(([name,bpm,key,tex])=>clean({name,bpm,key,tex}));
 
@@ -47,7 +47,7 @@ function init(){
   arpBus=ctx.createGain();arpBus.gain.value=0;arpDel=ctx.createDelay(2);arpAn=ctx.createAnalyser();arpAn.fftSize=512;
   {const fb=ctx.createGain(),wet=ctx.createGain(),tone=ctx.createBiquadFilter();fb.gain.value=.38;wet.gain.value=.42;tone.type="lowpass";tone.frequency.value=1700;arpDel.delayTime.value=eco();
   arpBus.connect(padPan);arpBus.connect(arpDel);arpDel.connect(tone);tone.connect(fb);fb.connect(arpDel);tone.connect(wet);wet.connect(padPan);arpBus.connect(arpAn)}
-  arpBuf=[0,1,2].map(pluck);
+  arpBuf=[0,1,2,3].map(pluck);
   metBus.gain.value=0;padBus.gain.value=0;
   metBus.connect(metPan);metPan.connect(ctx.destination);metBus.connect(metAn);
   padBus.connect(padPan);padPan.connect(ctx.destination);padBus.connect(padAn);
@@ -64,14 +64,17 @@ const ARG=.45,arpOn=()=>S.arp&&S.padOn,eco=()=>Math.min(1.9,45/S.bpm);
 /* Una nota de cada sonido (Do central), armónico por armónico; el resto se afina cambiando la velocidad.
    Ataque blando, pocos agudos y armónicos que se apagan de a uno, como en un instrumento de verdad */
 function pluck(k){
-  const sr=24000,n=Math.round(sr*[2,1.7,2][k]),b=new AudioBuffer({length:n,numberOfChannels:1,sampleRate:sr}),d=b.getChannelData(0),many=(c,f)=>Array.from({length:c},(_,i)=>f(i+1));
+  const sr=24000,n=Math.round(sr*[2,1.7,2,1.5][k]),b=new AudioBuffer({length:n,numberOfChannels:1,sampleRate:sr}),d=b.getChannelData(0),many=(c,f)=>Array.from({length:c},(_,i)=>f(i+1));
   const P=[
     many(12,h=>[h*Math.sqrt(1+.0004*h*h),Math.pow(h,-1.5)*Math.exp(-h/5),1.3+.7*h]),
     many(14,h=>[h,Math.abs(Math.sin(Math.PI*h*.28))*Math.pow(h,-1.2)*Math.exp(-h/6),1.9+.75*h]),
-    [[1,1,1.6],[2,.26,2.8],[3,.07,5],[4.2,.03,9]]][k],at=[.009,.005,.014][k];
-  let m=0;for(let i=0;i<n;i++){const t=i/sr;let v=0;for(const [h,a,q] of P){const w=2*Math.PI*261.63*h*t;v+=a*Math.exp(-q*t)*(Math.sin(w)+.6*Math.sin(w*1.0011))}
-    d[i]=v*(t<at?.5-.5*Math.cos(Math.PI*t/at):1)*Math.min(1,(n-i)/4800);m=Math.max(m,Math.abs(d[i]))}
-  for(let i=0;i<n;i++)d[i]*=.8/m;return b;
+    [[1,1,1.6],[2,.26,2.8],[3,.07,5],[4.2,.03,9]],
+    many(26,h=>[h,Math.exp(-h/11)/h,1.7+.42*h])][k],at=[.009,.005,.014,.007][k]; /* saw: el brillo se cierra solo, como un filtro */
+  /* voces apenas desafinadas entre sí; la sierra lleva tres, para que suene ancha */
+  const DT=k===3?[[1,1],[1.0045,.75],[.9957,.75]]:[[1,1],[1.0011,.6]];
+  for(const [h,a,q] of P)for(const [u,g] of DT){const w=2*Math.PI*261.63*h*u/sr,e=Math.exp(-q/sr),c=2*e*Math.cos(w),z=e*e;let y1=0,y0=a*g*e*Math.sin(w);for(let i=1;i<n;i++){d[i]+=y0;const y=c*y0-z*y1;y1=y0;y0=y}}
+  let m=0;for(let i=0;i<n;i++){const t=i/sr;d[i]*=(t<at?.5-.5*Math.cos(Math.PI*t/at):1)*Math.min(1,(n-i)/4800);m=Math.max(m,Math.abs(d[i]))}
+  for(let i=0;i<n;i++)d[i]*=(k===3?1.05:.8)/m;return b;
 }
 /* las seis notas del arpegio propio. El acorde abierto no tiene la cuarta: ahí suena la quinta de al lado */
 const ownNotes=()=>[0,7,12,[S.minor?15:16,19,14][S.chord],19,24];
