@@ -24,6 +24,7 @@ body{font-family:"Instrument Sans",system-ui,sans-serif;overflow-x:clip;touch-ac
 .cell{background:#ece7db26;transition:background .28s}.cell.head{background:#ece7db4d}.cell.first{background:#ffab1f66}
 .cell.lit{background:#ece7db;transition:none}.cell.first.lit{background:#ffab1f}
 .off .cell{background:#ece7db14}
+.step{background:#ece7db14}.step.head{background:#ece7db26}.step.now{background:#ece7db40}.step.on{background:#ece7db}.step.on.now{background:#ffab1f}
 dialog::backdrop{background:#0b0a09d9}
 dialog[open]{animation:in .2s ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

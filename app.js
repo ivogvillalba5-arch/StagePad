@@ -3,20 +3,23 @@
 /* ================= MOTOR DE SONIDO ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
-const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Cristal","Pulso","Campana"],ARP=["Sube","Baja","Vaivén","Salteado"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Piano","Arpa","Campana","Saw"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARV=["Ninguno","Pocos","Muchos"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
 const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
-const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct","arp","aSnd","aPat","aRate"];
+const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct","arp","aSnd","aPat","aRate","aSeq","aVar"];
 const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
 const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
+/* Arpegio propio: un carácter por paso. Del 0 al 5, qué nota del acorde suena (de grave a aguda); el punto es silencio */
+const okSeq=q=>/^[0-5.]{2,16}$/.test(q)&&/\d/.test(q);
+const cleanArps=a=>Array.isArray(a)?a.filter(x=>okSeq(x?.s)).slice(0,40).map(x=>({n:String(x.n||"Arpegio").slice(0,24),s:x.s})):[];
 /* Mismo formato que las listas exportadas por la versión anterior */
-const clean=s=>({name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0),arp:!!s?.arp,aSnd:lim(s?.aSnd,0,2,0),aPat:lim(s?.aPat,0,3,0),aRate:lim(s?.aRate,0,2,0)});
+const clean=s=>{const aSeq=okSeq(s?.aSeq)?s.aSeq:"";return{name:String(s?.name||"Sin nombre").slice(0,60),bpm:lim(s?.bpm,30,300,80),sig:SIGS.some(x=>x.join("/")===s?.sig)?s.sig:"4/4",comp:s?.comp==="eighth"?"eighth":"dot",sub:lim(s?.sub,0,3,0),key:lim(s?.key,0,11,0),minor:!!s?.minor,tex:lim(s?.tex,0,7,0),chord:lim(s?.chord,0,2,0),oct:lim(s?.oct,0,2,0),arp:!!s?.arp,aSnd:lim(s?.aSnd,0,3,0),aPat:lim(s?.aPat,0,aSeq?4:3,0),aRate:lim(s?.aRate,0,2,0),aSeq,aVar:lim(s?.aVar,0,2,1)}};
 const cleanList=a=>{if(!Array.isArray(a)||!a.length)throw Error("lista");return a.slice(0,200).map(clean)};
 const DEMO=[["Apertura (ejemplo)",120,7,0],["Alabanza (ejemplo)",96,2,0],["Adoración (ejemplo)",68,2,1],["Cierre (ejemplo)",74,9,2]].map(([name,bpm,key,tex])=>clean({name,bpm,key,tex}));
 
 const saved=store.get("stagepad_songs",null);
 let ask=null;
-let songs=Array.isArray(saved)?saved.map(clean):DEMO.map(s=>({...s}));
+let songs=Array.isArray(saved)?saved.map(clean):DEMO.map(s=>({...s})),arps=cleanArps(store.get("stagepad_arps",[]));
 const S={...DEMO[0],cut:60,mv:35,sp:55,vm:70,vp:65,va:60,metOn:true,padOn:true,split:false,xf:1,cur:0,playing:false};
 {const c=store.get("stagepad_cfg",{});for(const k of["cut","mv","sp","vm","vp","va"])S[k]=lim(c[k],0,100,S[k]);S.xf=lim(c.xf,0,2,1);for(const k of["metOn","padOn","split"])if(typeof c[k]==="boolean")S[k]=c[k];S.cur=lim(c.cur,-1,songs.length-1,0)}
 const saveSongs=()=>store.set("stagepad_songs",songs);
@@ -29,7 +32,7 @@ const fields=o=>Object.fromEntries(FIELDS.map(k=>[k,o[k]]));
 const isDirty=()=>{const s=songs[S.cur];return !!s&&FIELDS.some(k=>s[k]!==S[k])};
 
 /* ---------- sonido ---------- */
-let arpBus,arpDel,arpAn,arpT=0,arpI=0,arpSrc=[],arpBuf=[];
+let arpBus,arpLp,arpLast=null,arpDel,arpAn,arpT=0,arpI=0,arpSrc=[],arpBuf=[],arpQ=[];
 let airBuf,heard=false;
 let ctx,metBus,padIn,padBus,metPan,padPan,metAn,padAn,gen,timer,nextT=0,idx=0,queue=[],voice=null,vkey="";
 function init(){
@@ -42,9 +45,9 @@ function init(){
   padIn.connect(padBus);
   /* arpegio: notas ya preparadas y un eco a tiempo con el tema. Sale por el lado del pad */
   arpBus=ctx.createGain();arpBus.gain.value=0;arpDel=ctx.createDelay(2);arpAn=ctx.createAnalyser();arpAn.fftSize=512;
-  {const fb=ctx.createGain(),wet=ctx.createGain(),tone=ctx.createBiquadFilter();fb.gain.value=.38;wet.gain.value=.42;tone.type="lowpass";tone.frequency.value=2600;arpDel.delayTime.value=eco();
-  arpBus.connect(padPan);arpBus.connect(arpDel);arpDel.connect(tone);tone.connect(fb);fb.connect(arpDel);tone.connect(wet);wet.connect(padPan);arpBus.connect(arpAn)}
-  arpBuf=[0,1,2].map(pluck);
+  {const fb=ctx.createGain(),wet=ctx.createGain(),tone=ctx.createBiquadFilter();fb.gain.value=.38;wet.gain.value=.42;tone.type="lowpass";tone.frequency.value=1700;arpDel.delayTime.value=eco();
+  arpLp=ctx.createBiquadFilter();arpLp.type="lowpass";arpLp.Q.value=.4;arpLp.frequency.value=5000;arpBus.connect(arpLp);arpLp.connect(padPan);arpLp.connect(arpDel);arpDel.connect(tone);tone.connect(fb);fb.connect(arpDel);tone.connect(wet);wet.connect(padPan);arpLp.connect(arpAn)}
+  arpBuf=[0,1,2,3].map(pluck);
   metBus.gain.value=0;padBus.gain.value=0;
   metBus.connect(metPan);metPan.connect(ctx.destination);metBus.connect(metAn);
   padBus.connect(padPan);padPan.connect(ctx.destination);padBus.connect(padAn);
@@ -54,22 +57,56 @@ function mix(){
   if(!ctx)return;const t=ctx.currentTime;
   metBus.gain.setTargetAtTime(S.metOn?S.vm/100*.8:0,t,.008);padBus.gain.setTargetAtTime(S.vp/100,t,.03);
   if(voice){const [d,w]=blend();voice.dry.gain.setTargetAtTime(d,t,.2);voice.wet.gain.setTargetAtTime(w,t,.2)}
-  arpBus.gain.setTargetAtTime(arpOn()?S.va/100*.36:0,t,.06);metPan.pan.setTargetAtTime(S.split?-1:0,t,.02);padPan.pan.setTargetAtTime(S.split?1:0,t,.02);
+  arpBus.gain.setTargetAtTime(arpOn()?S.va/100*ARG:0,t,.06);metPan.pan.setTargetAtTime(S.split?-1:0,t,.02);padPan.pan.setTargetAtTime(S.split?1:0,t,.02);
 }
 /* ---------- arpegio ---------- */
-const arpOn=()=>S.arp&&S.padOn,eco=()=>Math.min(1.9,45/S.bpm);
-/* una nota de cada sonido, armónico por armónico; el resto se afina cambiando la velocidad */
+const ARG=.45,arpOn=()=>S.arp&&S.padOn,eco=()=>Math.min(1.9,45/S.bpm);
+/* Una nota de cada sonido (Do central), armónico por armónico; el resto se afina cambiando la velocidad.
+   Ataque blando, pocos agudos y armónicos que se apagan de a uno, como en un instrumento de verdad */
 function pluck(k){
-  const sr=24000,n=Math.round(sr*[1.5,.55,1.8][k]),b=new AudioBuffer({length:n,numberOfChannels:1,sampleRate:sr}),d=b.getChannelData(0);
-  const P=[[[1,1,3.2],[2.003,.4,4.5],[3,.14,8],[4.01,.16,12]],Array.from({length:9},(_,i)=>[2*i+1,.9/(2*i+1),7+i*4.5]),[[1,1,2.6],[2.76,.42,5],[5.4,.2,9],[8.93,.08,16]]][k];
-  let m=0;for(let i=0;i<n;i++){const t=i/sr;let v=0;for(const [h,a,q] of P)v+=a*Math.exp(-q*t)*Math.sin(2*Math.PI*523.25*h*t);d[i]=v*Math.min(1,t/.003)*Math.min(1,(n-i)/600);m=Math.max(m,Math.abs(d[i]))}
-  for(let i=0;i<n;i++)d[i]*=.8/m;return b;
+  const sr=24000,n=Math.round(sr*[2,1.7,2,1.5][k]),b=new AudioBuffer({length:n,numberOfChannels:1,sampleRate:sr}),d=b.getChannelData(0),many=(c,f)=>Array.from({length:c},(_,i)=>f(i+1));
+  const P=[
+    many(12,h=>[h*Math.sqrt(1+.0004*h*h),Math.pow(h,-1.5)*Math.exp(-h/5),1.3+.7*h]),
+    many(14,h=>[h,Math.abs(Math.sin(Math.PI*h*.28))*Math.pow(h,-1.2)*Math.exp(-h/6),1.9+.75*h]),
+    [[1,1,1.6],[2,.26,2.8],[3,.07,5],[4.2,.03,9]],
+    many(26,h=>[h,Math.exp(-h/11)/h,1.7+.42*h])][k],at=[.009,.005,.014,.007][k]; /* saw: el brillo se cierra solo, como un filtro */
+  /* voces apenas desafinadas entre sí; la sierra lleva tres, para que suene ancha */
+  const DT=k===3?[[1,1],[1.0045,.75],[.9957,.75]]:[[1,1],[1.0011,.6]];
+  for(const [h,a,q] of P)for(const [u,g] of DT){const w=2*Math.PI*261.63*h*u/sr,e=Math.exp(-q/sr),c=2*e*Math.cos(w),z=e*e;let y1=0,y0=a*g*e*Math.sin(w);for(let i=1;i<n;i++){d[i]+=y0;const y=c*y0-z*y1;y1=y0;y0=y}}
+  let m=0;for(let i=0;i<n;i++){const t=i/sr;d[i]*=(t<at?.5-.5*Math.cos(Math.PI*t/at):1)*Math.min(1,(n-i)/4800);m=Math.max(m,Math.abs(d[i]))}
+  for(let i=0;i<n;i++)d[i]*=(k===3?1.05:.8)/m;return b;
 }
+/* las seis notas del arpegio propio. El acorde abierto no tiene la cuarta: ahí suena la quinta de al lado */
+const ownNotes=()=>[0,7,12,[S.minor?15:16,19,14][S.chord],19,24];
 function arpNotes(){
+  if(S.aPat===4&&S.aSeq){const o=ownNotes();return[...S.aSeq].map(c=>c==="."?null:o[c])}
   const N=[S.minor?[0,7,12,15,19,24]:[0,7,12,16,19,24],[0,7,12,19,24],[0,7,12,14,19,24]][S.chord],L=N.length,up=N.map((_,i)=>i);
   return [up,[...up].reverse(),[...up,...up.slice(1,-1).reverse()],[0,2,1,3,2,4,3,L-1]][S.aPat].map(i=>N[i]);
 }
 function arpRate(){const c=isComp(),dot=c&&S.comp==="dot";return(dot?[3,3,6]:SIGS[sigI()][1]===8?[1,1.5,2]:[2,3,4])[S.aRate]}
+/* Variación: frases de cuatro compases. El primero dice el dibujo tal cual y los otros se van soltando,
+   siempre con notas del acorde. El primer paso de cada vuelta no se toca, así se sigue reconociendo */
+function arpPick(seq,hard){
+  const k=arpI%seq.length,raw=seq[k];
+  if(!S.aVar||U.dlg==="arp"||!k)return raw;
+  const bar=Math.floor(arpI/(arpRate()*cfg().beats))%4,odds=[[0,.22,.34,.5],[.25,.42,.55,.65]][S.aVar-1][bar]*(hard?.5:1),R=Math.random;
+  if(R()>odds)return raw;
+  if(raw!==null&&R()<.35)return null;
+  if(raw===null&&(S.aVar<2||R()<.5))return null;
+  const o=[...new Set(ownNotes())],i=raw===null?2:o.indexOf(raw),near=o.filter((x,j)=>j!==i&&Math.abs(j-i)<=2&&x!==arpLast);
+  return near.length?near[Math.floor(R()*near.length)]:raw;
+}
+/* el brillo y la fuerza suben y bajan despacio, cada uno a su ritmo */
+function arpAir(t){
+  const p=arpI/(arpRate()*cfg().beats),d=U.dlg==="arp"?0:S.aVar;
+  arpLp.frequency.setTargetAtTime(d?2700*Math.pow(2,Math.sin(p*2*Math.PI/7)*[.55,.95][d-1]):5000,t,.3);
+  return d?1+Math.sin(p*2*Math.PI/4-1)*[.13,.22][d-1]:1;
+}
+function arpNote(semi,t,hard,pan,lev=1){
+  const n=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner(),base=48+(S.key>7?S.key-12:S.key); /* una octava grave: arriba suena a alarma */
+  n.buffer=arpBuf[S.aSnd];n.playbackRate.value=Math.pow(2,(base+semi-60)/12);g.gain.value=lev*(hard?1:.7+Math.random()*.12)*Math.pow(2,-semi/36);p.pan.value=pan;
+  n.connect(g);g.connect(p);p.connect(arpBus);n.start(t);n.onended=()=>p.disconnect();arpSrc.push({n,t});
+}
 function arpSched(until){
   if(!arpOn()){arpI=-1;return}
   const beat=60/S.bpm,step=beat/arpRate(),seq=arpNotes();
@@ -78,12 +115,12 @@ function arpSched(until){
   if(arpT<ctx.currentTime-.2){const k=Math.ceil((ctx.currentTime+.03-arpT)/step);arpT+=k*step;arpI+=k}
   arpSrc=arpSrc.filter(x=>x.t>ctx.currentTime);
   while(arpT<until){
-    const n=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner(),base=60+(S.key>7?S.key-12:S.key),hard=arpI%arpRate()===0;
-    n.buffer=arpBuf[S.aSnd];n.playbackRate.value=Math.pow(2,(base+seq[arpI%seq.length]-72)/12);g.gain.value=hard?1:.72;p.pan.value=arpI%2?.4:-.4;
-    n.connect(g);g.connect(p);p.connect(arpBus);n.start(arpT);n.onended=()=>p.disconnect();arpSrc.push({n,t:arpT});arpT+=step;arpI++;
+    const k=arpI%seq.length;arpQ.push({t:arpT,k});
+    const hard=arpI%arpRate()===0,x=arpPick(seq,hard),lev=arpAir(arpT);if(x!==null){arpNote(x,arpT,hard,arpI%2?.25:-.25,lev);arpLast=x}
+    arpT+=step;arpI++;
   }
 }
-function arpCut(){for(const x of arpSrc)if(!ctx||x.t>ctx.currentTime)try{x.n.stop()}catch(e){}arpSrc=[]}
+function arpCut(){for(const x of arpSrc)if(!ctx||x.t>ctx.currentTime)try{x.n.stop()}catch(e){}arpSrc=[];arpQ=[]}
 function dropGen(){arpCut();if(gen){gen.gain.value=0;const o=gen;gen=null;setTimeout(()=>o.disconnect(),60)}}
 /* click de madera: golpe corto de ruido y un cuerpo afinado que cae apenas */
 function click(t,type){
@@ -256,8 +293,8 @@ function remove(i){const u=keepOld(),n=songs[i].name;songs.splice(i,1);if(S.cur=
 const what=i=>{setMet(i!==1);pad({padOn:i!==2})};
 
 /* ---------- piezas ---------- */
-const Seg=({items,at,on,label})=>html`<div role="group" aria-label=${label} className="shrink-0 flex rounded-md border border-hair divide-x divide-hair overflow-hidden">
-  ${items.map((t,i)=>html`<button key=${t} aria-pressed=${i===at} onClick=${()=>on(i)} className=${cx("flex-auto min-w-0 px-1.5 h-11 low:h-10 text-[14px] leading-tight font-medium transition-colors duration-200 wide:low:h-9",i===at?"bg-bone text-ink":"text-ash hover:text-bone hover:bg-bone/5 active:bg-bone/10")}>${t}</button>`)}</div>`;
+const Seg=({items,at,on,label,tight})=>html`<div role="group" aria-label=${label} className="shrink-0 flex rounded-md border border-hair divide-x divide-hair overflow-hidden">
+  ${items.map((t,i)=>html`<button key=${t} aria-pressed=${i===at} onClick=${()=>on(i)} className=${cx("flex-auto min-w-0 px-1.5 h-11 low:h-10 text-[14px] leading-tight font-medium transition-colors duration-200 wide:low:h-9",tight&&"wide:px-0",i===at?"bg-bone text-ink":"text-ash hover:text-bone hover:bg-bone/5 active:bg-bone/10")}>${t}</button>`)}</div>`;
 const Label=({children})=>html`<div className="text-[14px] text-ash mb-1.5">${children}</div>`;
 const Fader=({label,value,min=0,max=100,on,aria})=>html`<label className="grid grid-cols-[88px_1fr_44px] items-center gap-3 border-b border-hair last:border-0"><span className="text-[15px] font-medium">${label}</span>
   <input type="range" className="fader" aria-label=${aria||label} min=${min} max=${max} value=${value} style=${{"--v":(value-min)/(max-min)*100+"%"}} onChange=${e=>on(+e.target.value)} onPointerUp=${e=>e.target.blur()}/><span className="font-mono tabular-nums text-[13px] text-right">${value}</span></label>`;
@@ -310,7 +347,7 @@ const Meter=({k})=>html`<div className="h-[3px] bg-bone/10 mb-2"><i data-vu=${k}
 const Chan=({name,on,tog,value,set,k})=>html`<div><div className="grid grid-cols-[128px_1fr_40px] gap-3 items-center"><button aria-pressed=${on} onClick=${tog} className="h-11 low:h-10 flex items-center gap-2.5 text-[15px] font-medium group"><span className=${cx("w-9 h-5 rounded-full p-0.5 transition-colors duration-200",on?"bg-live":"bg-bone/20")}><span className=${cx("block w-4 h-4 rounded-full bg-ink transition-transform duration-200",on&&"translate-x-4")}/></span>${name}</button>
   <input type="range" className="fader" aria-label=${"Volumen de "+name} min="0" max="100" value=${value} style=${{"--v":value+"%"}} onChange=${e=>set(+e.target.value)} onPointerUp=${e=>e.target.blur()}/><span className="font-mono tabular-nums text-[13px] text-right">${value}</span></div><${Meter} k=${k}/></div>`;
 
-const Row=({label,children})=>html`<div className="grid grid-cols-[66px_1fr] items-center gap-2"><span className="text-[14px] text-ash">${label}</span>${children}</div>`;
+const Row=({label,children})=>html`<div className="grid grid-cols-[66px_1fr] items-center gap-2 wide:grid-cols-[53px_1fr] wide:gap-1 wide:[&_button]:h-9"><span className="text-[14px] text-ash">${label}</span>${children}</div>`;
 /* en la computadora, Efectos y Arpegio comparten lugar */
 const Swap=()=>html`<div className="hidden wide:flex gap-5">${["Efectos del pad","Arpegio"].map((t,i)=>html`<button key=${t} aria-pressed=${U.fx===i} onClick=${()=>show({fx:i})} className=${cx("font-title font-bold text-[23px] leading-none transition-colors",U.fx===i?"text-bone":"text-ash/70 hover:text-bone")}>${t}${i&&S.arp?html`<span className="inline-block w-2 h-2 rounded-full bg-live ml-2 align-middle"/>`:""}</button>`)}</div>`;
 const PAGES=["Temas","Tono","Sonido","Arpegio","Volumen","Ritmo","Efectos"];
@@ -330,8 +367,9 @@ function Deck(){
     <${Panel} id="arpegio" title="Arpegio" head=${html`<${Swap}/>`} area=${cx("wide:[grid-area:f] wide:border-l",U.fx!==1&&"wide:hidden")}>
       <${Chan} name="Arpegio" k="a" on=${S.arp} tog=${togA} value=${S.va} set=${v=>level({va:v})}/>
       <${Row} label="Sonido"><${Seg} label="Sonido del arpegio" items=${ARS} at=${S.aSnd} on=${i=>arpSet({aSnd:i,arp:true})}/><//>
-      <${Row} label="Dibujo"><${Seg} label="Dibujo del arpegio" items=${ARP} at=${S.aPat} on=${i=>arpSet({aPat:i,arp:true})}/><//>
-      <${Row} label="Figura"><${Seg} label="Figura del arpegio" items=${ARR} at=${S.aRate} on=${i=>{arpCut();arpI=-1;arpSet({aRate:i,arp:true})}}/><//><//>
+      <${Row} label="Dibujo"><${Seg} tight label="Dibujo del arpegio" items=${ARP} at=${S.aPat} on=${i=>i===4?show({dlg:"arp"}):arpSet({aPat:i,arp:true})}/><//>
+      <${Row} label="Figura"><${Seg} label="Figura del arpegio" items=${ARR} at=${S.aRate} on=${i=>{arpCut();arpI=-1;arpSet({aRate:i,arp:true})}}/><//>
+      <${Row} label="Cambios"><${Seg} label="Cuánto varía el arpegio" items=${ARV} at=${S.aVar} on=${i=>arpSet({aVar:i,arp:true})}/><//><//>
     <${Panel} id="volumen" title="Volumen" area="wide:[grid-area:v] wide:border-l wide:border-b">
       <${Chan} name="Metrónomo" k="m" on=${S.metOn} tog=${togM} value=${S.vm} set=${v=>level({vm:v})}/><${Chan} name="Pad" k="p" on=${S.padOn} tog=${togP} value=${S.vp} set=${v=>level({vp:v})}/>
       <div><${Label}>${S.split?"Izquierda: metrónomo. Derecha: pad.":"Salida de audio"}<//><${Seg} label="Salida de audio" items=${["Todo junto","Separada"]} at=${+S.split} on=${i=>level({split:!!i})}/></div><//>
@@ -356,9 +394,9 @@ function Transport(){
     ${Side({t:"Siguiente",s:nx,on:()=>step(1)})}</nav>`;
 }
 
-function Dialog({title,children}){
+function Dialog({title,children,bye=close}){
   const d=useRef();useEffect(()=>{const e=d.current;e.showModal();return()=>e.close()},[]);
-  return html`<dialog ref=${d} onCancel=${e=>{e.preventDefault();close()}} aria-label=${title} className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-auto bg-deck text-bone border border-bone/20 rounded-lg p-6 low:p-4"><h2 className="font-title font-extrabold text-[32px] leading-none mb-4">${title}</h2>${children}</dialog>`;
+  return html`<dialog ref=${d} onCancel=${e=>{e.preventDefault();bye()}} aria-label=${title} className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-auto bg-deck text-bone border border-bone/20 rounded-lg p-6 low:p-4"><h2 className="font-title font-extrabold text-[32px] leading-none mb-4">${title}</h2>${children}</dialog>`;
 }
 const close=()=>{store.set("stagepad_seen",true);show({dlg:null})};
 const input="w-full bg-ink border border-bone/20 rounded-md px-3 py-3 text-[16px] text-bone placeholder:text-ash focus:border-bone transition-colors";
@@ -384,8 +422,51 @@ function Recv(){
   const take=rep=>{let g;try{g=parse(v)}catch(e){msg("No pude leer esa lista. Fijate de copiarla entera.");return}const u=keepOld();songs=rep?g:songs.concat(g);if(rep)S.cur=-1;saveSongs();U.dlg=null;ui();goPage(0);toast(rep?"Lista reemplazada.":g.length===1?"Se sumó 1 tema.":`Se sumaron ${g.length} temas.`,"Deshacer",u)};
   return html`<${Dialog} title="Recibir lista"><p role="status" className="text-[15px] text-ash mb-3">${m}</p><textarea autoFocus aria-label="Lista recibida" className=${cx(input,"h-24 resize-none break-all")} value=${v} onChange=${e=>set(e.target.value)}/><div className="grid gap-2 mt-3"><${Btn} main on=${()=>take(false)}>Sumar a mi lista<//><${Btn} on=${()=>take(true)}>Reemplazar mi lista<//><${Btn} on=${()=>fl.current.click()}>Abrir un archivo<//><input ref=${fl} type="file" hidden accept=".json,application/json,text/plain" onChange=${async e=>{const f=e.target.files[0];if(f){set(await f.text());msg("Archivo abierto. ¿Qué querés hacer?")}}}/><${Btn} on=${close}>Cancelar<//></div><//>`;
 }
+/* ---------- arpegio propio: se dibuja en una grilla y se escucha mientras se edita ---------- */
+/* arranca desde el dibujo que estaba puesto, para no empezar de cero */
+function seed(){
+  if(S.aPat===4&&S.aSeq)return S.aSeq;
+  const R=S.chord===1?[0,1,2,4,5]:[0,1,2,3,4,5],L=R.length,up=R.map((_,i)=>i);
+  return[up,[...up].reverse(),[...up,...up.slice(1,-1).reverse()],[0,2,1,3,2,4,3,L-1]][S.aPat].map(i=>R[i]).join("");
+}
+const freeName=()=>{let i=1;while(arps.some(x=>x.n==="Arpegio "+i))i++;return"Arpegio "+i};
+function Arp(){
+  const old=useRef(null),paint=useRef(null);
+  old.current??={arp:S.arp,aPat:S.aPat,aSeq:S.aSeq,playing:S.playing};
+  const [q,setQ]=useState(()=>[...seed().padEnd(16,".")]),[n,setN]=useState(()=>seed().length),[pg,setPg]=useState(0);
+  const [cur,setCur]=useState(()=>S.aPat===4?arps.findIndex(x=>x.s===S.aSeq):-1),[name,setName]=useState(()=>arps[cur]?.n||"");
+  const seq=q.slice(0,n).join(""),empty=!okSeq(seq),notes=ownNotes(),rows=S.chord===1?[5,4,2,1,0]:[5,4,3,2,1,0],per=n>8?Math.ceil(n/2):n,page=n>8?pg:0,from=page*per,to=Math.min(n,from+per),rate=arpRate();
+  const row=c=>c==="."?-1:S.chord===1&&c==="3"?4:+c;
+  /* lo que se dibuja suena al instante; si la grilla queda vacía, silencio */
+  useEffect(()=>{S.aSeq=seq;S.aPat=4;S.arp=true;heard=true;mix()},[seq]);
+  const put=(k,v)=>setQ(o=>o[k]===v?o:o.map((x,i)=>i===k?v:x));
+  const cell=(k,y)=>{const off=row(q[k])===y;put(k,off?".":String(y));if(!off&&!S.playing&&ctx?.state==="running")arpNote(notes[y],ctx.currentTime+.01,true,0);return off};
+  const at=e=>{const c=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-k]");return c&&[+c.dataset.k,+c.dataset.y]};
+  const down=e=>{const c=at(e);if(!c)return;e.currentTarget.setPointerCapture(e.pointerId);paint.current={erase:cell(...c),last:c.join()}};
+  const go=e=>{const p=paint.current,c=p&&at(e);if(!c||c.join()===p.last)return;p.last=c.join();if(p.erase){if(row(q[c[0]])===c[1])put(c[0],".")}else if(row(q[c[0]])!==c[1])cell(...c)};
+  const up=()=>{paint.current=null;init()};
+  const pick=i=>{const x=arps[i],t=x?x.s:"........";setQ([...t.padEnd(16,".")]);setN(t.length);setPg(0);setCur(x?i:-1);setName(x?x.n:"")};
+  const back=()=>{const o=old.current;arpCut();arpI=-1;Object.assign(S,{arp:o.arp,aPat:o.aPat,aSeq:o.aSeq});if(S.playing&&!o.playing)stop();mix();U.dlg=null;ui()};
+  const save=e=>{e.preventDefault();if(empty)return;const nm=name.trim()||freeName(),x={n:nm,s:seq},same=arps.findIndex(a=>a.n===nm),i=cur>=0?cur:same;
+    if(i>=0)arps[i]=x;else arps.push(x);store.set("stagepad_arps",arps);if(S.playing&&!old.current.playing)stop();U.dlg=null;ui();toast(`"${nm}" quedó en tus arpegios.`)};
+  const del=()=>{const o=[...arps],x=arps[cur];arps=arps.filter((_,i)=>i!==cur);store.set("stagepad_arps",arps);back();toast(`Borraste "${x.n}".`,"Deshacer",()=>{arps=o;store.set("stagepad_arps",arps);ui()})};
+  const chip=(t,on,f)=>html`<button type="button" key=${t} aria-pressed=${on} onClick=${f} className=${cx("h-10 px-3 shrink-0 rounded-md border text-[14px] font-medium transition-colors",on?"bg-bone text-ink border-bone":"border-hair text-ash hover:text-bone")}>${t}</button>`;
+  const sq="w-11 h-11 rounded-md border border-hair text-[20px] leading-none hover:border-bone/40 disabled:opacity-35";
+  return html`<${Dialog} title="Tu arpegio" bye=${back}><form onSubmit=${save} className="grid gap-3">
+    ${arps.length>0&&html`<div className="noscroll flex gap-1.5 overflow-x-auto" role="group" aria-label="Mis arpegios">${arps.map((x,i)=>chip(x.n,i===cur,()=>pick(i)))}${chip("Nuevo",false,()=>pick(-1))}</div>`}
+    <p className="text-[14px] text-ash leading-snug">Dibujá con el dedo. Cada columna es un paso; vacía es silencio.</p>
+    <div className="grid grid-cols-[34px_1fr] gap-x-2"><div className="grid gap-[3px]">${rows.map(y=>html`<span key=${y} className="h-9 low:h-8 flex items-center text-[14px] font-medium text-ash">${DO[(S.key+notes[y])%12]}</span>`)}</div>
+      <div onPointerDown=${down} onPointerMove=${go} onPointerUp=${up} onPointerCancel=${up} className="touch-none select-none grid gap-[3px]" style=${{gridTemplateColumns:`repeat(${per},minmax(0,1fr))`}}>
+        ${rows.map(y=>Array.from({length:to-from},(_,j)=>{const k=from+j,on=row(q[k])===y;return html`<button type="button" key=${k+"-"+y} data-k=${k} data-y=${y} aria-pressed=${on} aria-label=${`Paso ${k+1}, ${DO[(S.key+notes[y])%12]}`} onClick=${e=>{if(e.detail===0){init();cell(k,y)}}} style=${{gridColumn:j+1}} className=${cx("step h-9 low:h-8 rounded",k%rate===0&&"head",on&&"on")}/>`}))}</div></div>
+    <div className="flex items-center gap-2"><button type="button" aria-label="Un paso menos" disabled=${n<=2} onClick=${()=>setN(n-1)} className=${sq}>−</button><span className="w-16 text-center text-[14px] font-medium">${n} pasos</span><button type="button" aria-label="Un paso más" disabled=${n>=16} onClick=${()=>setN(n+1)} className=${sq}>+</button>
+      ${n>8&&html`<div className="flex-1 min-w-0"><${Seg} label="Parte que se ve" items=${["1 a "+per,per+1===n?"Paso "+n:`${per+1} a ${n}`]} at=${page} on=${setPg}/></div>`}</div>
+    <div className="grid grid-cols-2 gap-2"><${Btn} on=${toggle}>${S.playing?"Parar":"Escuchar"}<//><${Btn} on=${()=>setQ(Array(16).fill("."))}>Limpiar<//></div>
+    ${!S.padOn&&html`<p className="text-[14px] text-ash leading-snug">El pad está apagado. Encendelo para que suene el arpegio.</p>`}
+    <input className=${input} maxLength="24" aria-label="Nombre del arpegio" placeholder="Nombre, por ejemplo Intro" value=${name} onChange=${e=>setName(e.target.value)}/>
+    <div className=${cx("grid gap-2",cur>=0?"grid-cols-3":"grid-cols-2")}><${Btn} on=${back}>Cancelar<//>${cur>=0&&html`<${Btn} on=${del}>Borrar<//>`}<${Btn} main type="submit" disabled=${empty}>Guardar<//></div></form><//>`;
+}
 /* ---------- pedal MIDI: solo pide permiso si lo tocan ---------- */
-function onMidi(e){const [st,a,b]=e.data,c=st&0xf0,id=c===0x90&&b>0?a-60:c===0xB0&&b>0?a-20:-1;if(id===0)step(-1);else if(id===1)step(1);else if(id===2)toggle()}
+function onMidi(e){const [st,a,b]=e.data,c=st&0xf0,id=c===0x90&&b>0?a-60:c===0xB0&&b>0?a-20:-1;if(U.dlg==="arp"&&id<2)return;if(id===0)step(-1);else if(id===1)step(1);else if(id===2)toggle()}
 async function midi(){try{const a=await navigator.requestMIDIAccess(),hook=()=>{let n=0;a.inputs.forEach(i=>{i.onmidimessage=onMidi;n++});show({midi:n?`Pedal conectado (${n})`:"Listo. Enchufá el pedal"})};hook();a.onstatechange=hook;store.set("stagepad_midi",true)}catch(e){show({midi:"MIDI no disponible acá"})}}
 
 /* aviso: se descarta deslizándolo a cualquier costado o hacia abajo, o con la cruz */
@@ -401,7 +482,7 @@ function Toast({t,label,f}){
 }
 
 function App(){
-  const [,f]=useState(0);bump=()=>f(n=>n+1);const dirty=isDirty(),D={help:Help,name:Name,share:Share,recv:Recv}[U.dlg];
+  const [,f]=useState(0);bump=()=>f(n=>n+1);const dirty=isDirty(),D={help:Help,name:Name,share:Share,recv:Recv,arp:Arp}[U.dlg];
   return html`<div className="min-h-[100dvh] flex flex-col max-w-[680px] mx-auto px-4 wide:max-w-[1480px] wide:h-[100dvh] wide:min-h-[640px]">
     <header className="flex items-center gap-2 h-14 low:h-12 shrink-0"><div className="font-title font-extrabold text-[27px] leading-none mr-auto">Remanso</div>
       ${dirty&&html`<${React.Fragment}><${Btn} on=${()=>load(S.cur)}>Deshacer<//><${Btn} main on=${()=>{Object.assign(songs[S.cur],fields(S));saveSongs();ui();toast("Cambios guardados.")}}>Guardar<//><//>`}
@@ -416,7 +497,8 @@ function App(){
 /* ---------- pulso y medidores: directo al DOM, sin redibujar React ---------- */
 const lv={m:0,p:0,a:0},buf=new Float32Array(512);
 function loop(){
-  if(S.playing&&ctx){let last=null;const now=ctx.currentTime-(ctx.outputLatency||0);while(queue.length&&queue[0].t<=now)last=queue.shift();if(last)paint(last.i)}
+  if(S.playing&&ctx){let last=null;const now=ctx.currentTime-(ctx.outputLatency||0);while(queue.length&&queue[0].t<=now)last=queue.shift();if(last)paint(last.i);
+    let a=null;while(arpQ.length&&arpQ[0].t<=now)a=arpQ.shift();if(a&&U.dlg==="arp"){document.querySelectorAll(".step.now").forEach(e=>e.classList.remove("now"));document.querySelectorAll(`.step[data-k="${a.k}"]`).forEach(e=>e.classList.add("now"))}}
   for(const [k,an] of[["m",metAn],["p",padAn],["a",arpAn]]){let l=0;if(an){an.getFloatTimeDomainData(buf);let s=0;for(const x of buf)s+=x*x;l=Math.min(1,Math.sqrt(s/buf.length)*4)}lv[k]=Math.max(l,lv[k]*.9);const e=document.querySelector(`[data-vu=${k}]`);if(e)e.style.transform=`scaleX(${lv[k].toFixed(3)})`}
   requestAnimationFrame(loop);
 }
