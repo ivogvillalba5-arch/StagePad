@@ -3,7 +3,7 @@
 /* ================= MOTOR DE SONIDO ================= */
 const SIGS=[[2,4],[3,4],[4,4],[5,4],[6,8],[7,8],[9,8],[12,8]],SUBS=["Negras","Corcheas","Tresillos","Semicorcheas"];
 const DO=["Do","Do#","Re","Mib","Mi","Fa","Fa#","Sol","Lab","La","Sib","Si"],CD=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
-const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Cristal","Pulso","Campana"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
+const TEXN=["Cálido","Etéreo","Cuerdas","Órgano","Brillante","Coro","Profundo","Aire"],ARS=["Piano","Arpa","Campana"],ARP=["Sube","Baja","Vaivén","Salteado","Propio"],ARR=["Corcheas","Tresillos","Semicorch."],CHN=["Completo","Abierto","Con novena"],OCN=["Grave","Medio","Agudo"],XF=[["Rápido",.5],["Suave",.75],["Muy suave",1]];
 const TPB_N=[1,2,3,4],TPB_D=[1,3,3,6];
 const FIELDS=["bpm","sig","comp","sub","key","minor","tex","chord","oct","arp","aSnd","aPat","aRate","aSeq"];
 const lim=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d};
@@ -45,7 +45,7 @@ function init(){
   padIn.connect(padBus);
   /* arpegio: notas ya preparadas y un eco a tiempo con el tema. Sale por el lado del pad */
   arpBus=ctx.createGain();arpBus.gain.value=0;arpDel=ctx.createDelay(2);arpAn=ctx.createAnalyser();arpAn.fftSize=512;
-  {const fb=ctx.createGain(),wet=ctx.createGain(),tone=ctx.createBiquadFilter();fb.gain.value=.38;wet.gain.value=.42;tone.type="lowpass";tone.frequency.value=2600;arpDel.delayTime.value=eco();
+  {const fb=ctx.createGain(),wet=ctx.createGain(),tone=ctx.createBiquadFilter();fb.gain.value=.38;wet.gain.value=.42;tone.type="lowpass";tone.frequency.value=1700;arpDel.delayTime.value=eco();
   arpBus.connect(padPan);arpBus.connect(arpDel);arpDel.connect(tone);tone.connect(fb);fb.connect(arpDel);tone.connect(wet);wet.connect(padPan);arpBus.connect(arpAn)}
   arpBuf=[0,1,2].map(pluck);
   metBus.gain.value=0;padBus.gain.value=0;
@@ -57,15 +57,20 @@ function mix(){
   if(!ctx)return;const t=ctx.currentTime;
   metBus.gain.setTargetAtTime(S.metOn?S.vm/100*.8:0,t,.008);padBus.gain.setTargetAtTime(S.vp/100,t,.03);
   if(voice){const [d,w]=blend();voice.dry.gain.setTargetAtTime(d,t,.2);voice.wet.gain.setTargetAtTime(w,t,.2)}
-  arpBus.gain.setTargetAtTime(arpOn()?S.va/100*.36:0,t,.06);metPan.pan.setTargetAtTime(S.split?-1:0,t,.02);padPan.pan.setTargetAtTime(S.split?1:0,t,.02);
+  arpBus.gain.setTargetAtTime(arpOn()?S.va/100*ARG:0,t,.06);metPan.pan.setTargetAtTime(S.split?-1:0,t,.02);padPan.pan.setTargetAtTime(S.split?1:0,t,.02);
 }
 /* ---------- arpegio ---------- */
-const arpOn=()=>S.arp&&S.padOn,eco=()=>Math.min(1.9,45/S.bpm);
-/* una nota de cada sonido, armónico por armónico; el resto se afina cambiando la velocidad */
+const ARG=.45,arpOn=()=>S.arp&&S.padOn,eco=()=>Math.min(1.9,45/S.bpm);
+/* Una nota de cada sonido (Do central), armónico por armónico; el resto se afina cambiando la velocidad.
+   Ataque blando, pocos agudos y armónicos que se apagan de a uno, como en un instrumento de verdad */
 function pluck(k){
-  const sr=24000,n=Math.round(sr*[1.5,.55,1.8][k]),b=new AudioBuffer({length:n,numberOfChannels:1,sampleRate:sr}),d=b.getChannelData(0);
-  const P=[[[1,1,3.2],[2.003,.4,4.5],[3,.14,8],[4.01,.16,12]],Array.from({length:9},(_,i)=>[2*i+1,.9/(2*i+1),7+i*4.5]),[[1,1,2.6],[2.76,.42,5],[5.4,.2,9],[8.93,.08,16]]][k];
-  let m=0;for(let i=0;i<n;i++){const t=i/sr;let v=0;for(const [h,a,q] of P)v+=a*Math.exp(-q*t)*Math.sin(2*Math.PI*523.25*h*t);d[i]=v*Math.min(1,t/.003)*Math.min(1,(n-i)/600);m=Math.max(m,Math.abs(d[i]))}
+  const sr=24000,n=Math.round(sr*[2,1.7,2][k]),b=new AudioBuffer({length:n,numberOfChannels:1,sampleRate:sr}),d=b.getChannelData(0),many=(c,f)=>Array.from({length:c},(_,i)=>f(i+1));
+  const P=[
+    many(12,h=>[h*Math.sqrt(1+.0004*h*h),Math.pow(h,-1.5)*Math.exp(-h/5),1.3+.7*h]),
+    many(14,h=>[h,Math.abs(Math.sin(Math.PI*h*.28))*Math.pow(h,-1.2)*Math.exp(-h/6),1.9+.75*h]),
+    [[1,1,1.6],[2,.26,2.8],[3,.07,5],[4.2,.03,9]]][k],at=[.009,.005,.014][k];
+  let m=0;for(let i=0;i<n;i++){const t=i/sr;let v=0;for(const [h,a,q] of P){const w=2*Math.PI*261.63*h*t;v+=a*Math.exp(-q*t)*(Math.sin(w)+.6*Math.sin(w*1.0011))}
+    d[i]=v*(t<at?.5-.5*Math.cos(Math.PI*t/at):1)*Math.min(1,(n-i)/4800);m=Math.max(m,Math.abs(d[i]))}
   for(let i=0;i<n;i++)d[i]*=.8/m;return b;
 }
 /* las seis notas del arpegio propio. El acorde abierto no tiene la cuarta: ahí suena la quinta de al lado */
@@ -77,8 +82,8 @@ function arpNotes(){
 }
 function arpRate(){const c=isComp(),dot=c&&S.comp==="dot";return(dot?[3,3,6]:SIGS[sigI()][1]===8?[1,1.5,2]:[2,3,4])[S.aRate]}
 function arpNote(semi,t,hard,pan){
-  const n=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner(),base=60+(S.key>7?S.key-12:S.key);
-  n.buffer=arpBuf[S.aSnd];n.playbackRate.value=Math.pow(2,(base+semi-72)/12);g.gain.value=hard?1:.72;p.pan.value=pan;
+  const n=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner(),base=48+(S.key>7?S.key-12:S.key); /* una octava grave: arriba suena a alarma */
+  n.buffer=arpBuf[S.aSnd];n.playbackRate.value=Math.pow(2,(base+semi-60)/12);g.gain.value=(hard?1:.7+Math.random()*.12)*Math.pow(2,-semi/36);p.pan.value=pan;
   n.connect(g);g.connect(p);p.connect(arpBus);n.start(t);n.onended=()=>p.disconnect();arpSrc.push({n,t});
 }
 function arpSched(until){
@@ -90,7 +95,7 @@ function arpSched(until){
   arpSrc=arpSrc.filter(x=>x.t>ctx.currentTime);
   while(arpT<until){
     const k=arpI%seq.length;arpQ.push({t:arpT,k});
-    if(seq[k]!==null)arpNote(seq[k],arpT,arpI%arpRate()===0,arpI%2?.4:-.4);
+    if(seq[k]!==null)arpNote(seq[k],arpT,arpI%arpRate()===0,arpI%2?.25:-.25);
     arpT+=step;arpI++;
   }
 }
